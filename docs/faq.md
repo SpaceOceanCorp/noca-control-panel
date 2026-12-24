@@ -127,7 +127,11 @@ A job that had already started keeps running in NOCA. Jobs still waiting in the 
 
 ### Can I delete old jobs?
 
-Yes. Open a finished, failed or stopped job and press **Delete job**, or press **Delete past jobs** under the list. If you typed something in the search box, only the matching past jobs are deleted.
+Yes, for finished, failed and stopped jobs. Closing the app does not clear them.
+
+- **Some:** tick the box beside each one, then press **Delete selected** at the top of the list.
+- **All:** tick nothing and press **Delete all past jobs**. If you typed something in the search box, only matching jobs are deleted.
+- **One:** open it and press **Delete job**.
 
 This permanently deletes the job's screenshots and removes it from your list. NOCA v0.0.2 has no way to delete its own text record, so your request and the answer stay inside its sandbox.
 
