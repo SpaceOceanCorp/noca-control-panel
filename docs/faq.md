@@ -16,6 +16,10 @@ A local web page for running NOCA without typing commands. Space Ocean Corp make
 
 No. A chatbot answers questions. NOCA does tasks on a computer. For a quick question, a chatbot is faster and cheaper.
 
+### What software do I need?
+
+NOCA, Docker, Cosign, Python 3.11 or newer, and an Ubuntu desktop for NOCA to control. Windows also needs WSL2. See [the full list, with links](../README.md#what-to-install).
+
 ### Which AI does the thinking?
 
 The one you choose under **Online model** in **Settings**. If you don't choose, NOCA uses the model it was set up with, or Claude Opus 5.5 if it has none.

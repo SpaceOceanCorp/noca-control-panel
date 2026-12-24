@@ -6,7 +6,7 @@ A local web page for running [NVIDIA NOCA](https://github.com/NVIDIA/NOCA), the 
 
 <img src="docs/screenshot.png" alt="Space Ocean Control Panel for NOCA showing a finished job with its answer, steps, activity and estimated cost" width="800">
 
-**[How to use it, with example requests](docs/how-to.md)** · **[FAQ](docs/faq.md)**
+**[How to use it, with example requests](docs/how-to.md)** · **[What to install](#what-to-install)** · **[FAQ](docs/faq.md)**
 
 ## What it does
 
@@ -28,21 +28,48 @@ A local web page for running [NVIDIA NOCA](https://github.com/NVIDIA/NOCA), the 
 - Counts tokens and estimates the cost at list prices.
 - Saves requests you use often, sends notifications, saves a report of any job, and deletes past jobs from your list.
 
-It uses only the Python standard library, so there is nothing else to install.
+It uses only the Python standard library, so it needs no extra Python packages. NOCA itself needs [more software](#what-to-install).
 
 ## Time and cost
 
 Our own small jobs took from under 30 seconds to about 90 seconds and cost about $0.08 to $0.51 with Claude Opus 5.5. A website check costs more. See [what to expect](docs/how-to.md#how-long-it-takes-and-what-it-costs), with a comparison to monthly plans.
 
-## Before you start
+## What to install
 
-You need:
+### On any computer
 
-- NOCA v0.0.2 with a gateway, a sandbox and a registered virtual machine linked to it. Follow [NVIDIA's quickstart](https://github.com/NVIDIA/NOCA) first.
-- Model routes for `noca/planning` and `noca/general`, and an API key for that provider.
-- Python 3.11 or newer on the machine where NOCA runs (Linux, macOS or WSL).
+| Software | What it is for |
+|---|---|
+| [NOCA v0.0.2](https://github.com/NVIDIA/NOCA), from NVIDIA | The agent that does the work |
+| This app: press **Code** above, then **Download ZIP**, or clone it | The control panel |
+| Docker: [Engine](https://docs.docker.com/engine/install/) on Linux or in WSL2, [Colima](https://github.com/abiosoft/colima) on Mac | Runs NOCA's agent in a sandbox |
+| [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/) | Lets NOCA check that its downloads are genuine |
+| [Python 3.11 or newer](https://www.python.org/downloads/) | Runs this app |
+| An Ubuntu desktop, usually a virtual machine made with [Multipass](https://canonical.com/multipass/install) | The separate computer NOCA controls |
 
-Using Docker Desktop with WSL2? The NOCA v0.0.2 sandbox does not start there. [NVIDIA/NOCA#121](https://github.com/NVIDIA/NOCA/issues/121) has the cause and a patch.
+On Linux and WSL2, NOCA also needs `lsof`, `curl`, `tar` and `sha256sum`.
+
+### Extra for your system
+
+- **Windows:** [WSL2 with Ubuntu](https://learn.microsoft.com/windows/wsl/install). NOCA, Cosign and Python go inside Ubuntu. Multipass goes on Windows itself. You can use any other Ubuntu desktop that NOCA can reach over SSH.
+- **Mac:** [Homebrew](https://brew.sh), which installs Docker, Colima, Cosign and Multipass.
+- **Linux:** nothing more.
+
+We have only tested this app on Windows with WSL2.
+
+**Using Docker Desktop with WSL2?** The NOCA v0.0.2 sandbox does not start there without a patch. [NVIDIA/NOCA#121](https://github.com/NVIDIA/NOCA/issues/121) has the cause and the patch.
+
+### The AI: choose one
+
+- **Online:** an API key, such as one from [Anthropic](https://platform.claude.com) for Claude. It is billed per job.
+- **Offline:** [Ollama](https://ollama.com/download), [LM Studio](https://lmstudio.ai) or [llama.cpp](https://github.com/ggml-org/llama.cpp), and a downloaded model that can use tools. Desktop jobs also need a model that can see pictures.
+
+### Set it up in this order
+
+1. Install the software above.
+2. Follow NVIDIA's quickstart, linked from the [NOCA page](https://github.com/NVIDIA/NOCA), until you have a gateway, a sandbox and a virtual machine linked to it. It uses terminal commands.
+3. Add model routes for `noca/planning` and `noca/general`, which the quickstart also covers.
+4. Run this app.
 
 ## Run it
 
