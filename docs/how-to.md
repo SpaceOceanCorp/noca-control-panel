@@ -56,7 +56,8 @@ Times and costs from our own jobs, using Claude Opus 5.5 at December 2026 list p
 
 What to expect:
 
-- A job can take about 20 seconds to start.
+- A job can take about 20 seconds to start, or a minute or more when your computer is busy with other work.
+- For websites, say "in the browser" and give the address. That uses NOCA's browser tool. Asking for Chrome by name can make it click around the desktop instead, which takes more steps.
 - NOCA works in small steps: look, decide, act, look again. It is usually slower than doing one simple thing yourself. It helps most when a job is long or dull and you can leave it.
 - Every approval waits for you, which is often the slowest part.
 - Checking every page of a website can take many minutes. We have not finished a full one yet, so start with "Check the first three pages only."

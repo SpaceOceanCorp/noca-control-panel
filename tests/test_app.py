@@ -132,7 +132,8 @@ class WatchTests(Base):
                              "usage": {"input_tokens": int(dollars * 250_000), "output_tokens": 0}}}]
 
     def test_browser_and_desktop_are_approved_when_switched_on(self):
-        for tool, profile in (("browser", "browser_use"), ("computer", "computer_use")):
+        for tool, profile in (("browser", "browser_use"), ("computer", "computer_use"),
+                              ("computer_action", "computer_use"), ("accessibility", "computer_use")):
             self.noca.calls.clear()
             self.ask(tool, profile, command="state")
             server.watch.set("a", auto=False)
@@ -145,12 +146,22 @@ class WatchTests(Base):
     def test_everything_else_still_asks(self):
         server.watch.set("a", auto=True)
         for tool, profile in (("terminal", "terminal_use"), ("terminal", "browser_use"), ("mcp", "browser_use"),
-                              ("browser", "terminal_use"), (None, None)):
+                              ("browser", "terminal_use"), ("transfer_artifact", "computer_use"),
+                              ("computer_action", "terminal_use"), (None, None)):
             self.ask(tool, profile, shell_command="ls")
             server.watch.step()
         self.ask(kind=False)
         server.watch.step()
         self.assertEqual(self.approvals(), [])
+
+    def test_desktop_actions_are_described(self):
+        # Copied from a real NOCA request.
+        said = server.plain_action({"tool": "computer_action", "profile": "computer_use", "args": {"actions": [
+            {"action": "click", "target": {"point": {"space": "capture_px", "x": 918, "y": 133}}},
+            {"action": "type_text", "target": {"focused": True}, "text": "x.com\n"}]}})
+        self.assertEqual(said, 'On the desktop: click, then type "x.com"')
+        for odd in (None, "x", [None], [{"action": 3}]):
+            self.assertTrue(server.plain_action({"tool": "computer_action", "args": {"actions": odd}}))
 
     def test_a_mixed_request_still_asks(self):
         self.ask(command="state")

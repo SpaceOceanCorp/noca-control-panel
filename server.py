@@ -578,9 +578,14 @@ def shape_task(task_id, raw):
     }
 
 
+# Every browser and desktop tool NOCA has. File transfers and the terminal are left out on purpose.
+AUTO_TOOLS = {("browser", "browser_use"), ("computer", "computer_use"), ("computer_action", "computer_use"),
+              ("accessibility", "computer_use")}
+
+
 def can_auto_approve(approval):
     """Only the browser and desktop. Terminal commands and any other tool still need a person."""
-    return (approval.get("tool"), approval.get("profile")) in {("browser", "browser_use"), ("computer", "computer_use")}
+    return (approval.get("tool"), approval.get("profile")) in AUTO_TOOLS
 
 
 PLAIN = {
@@ -590,11 +595,22 @@ PLAIN = {
 }
 
 
+def plain_desktop(actions):
+    said = []
+    for one in actions if isinstance(actions, list) else []:
+        one = one if isinstance(one, dict) else {}
+        what = str(one.get("action") or "act").replace("_", " ")
+        said.append(f'type "{str(one["text"]).strip()}"' if one.get("text") else what)
+    return ("On the desktop: " + ", then ".join(said))[:300] if said else "Use the desktop"
+
+
 def plain_action(approval):
     """A short plain description. The page always shows the exact action below it."""
     args = approval.get("args") if isinstance(approval.get("args"), dict) else {}
     if approval.get("tool") == "terminal":
         return "Run a command in the terminal" if args.get("shell_command") else "Use the terminal"
+    if approval.get("tool") == "computer_action":
+        return plain_desktop(args.get("actions"))
     if approval.get("tool") != "browser":
         return ""
     if args.get("command") == "navigate":
@@ -606,7 +622,7 @@ def plain_action(approval):
 
 def describe_tool(tool, args):
     args = {k: v for k, v in (args or {}).items() if v not in (None, "", [], {})}
-    name = {"computer": "Desktop", "browser": "Browser", "terminal": "Terminal"}.get(tool, tool or "Tool")
+    name = {"computer": "Desktop", "computer_action": "Desktop", "accessibility": "Desktop", "browser": "Browser", "terminal": "Terminal"}.get(tool, tool or "Tool")
     if args.get("shell_command"):
         return f"{name}: {args['shell_command']}"[:400]
     action = args.pop("action", None) or args.pop("command", None) or ""
