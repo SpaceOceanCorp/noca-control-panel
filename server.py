@@ -331,12 +331,23 @@ class Watch:
 
     def get(self, task_id):
         with self.lock:
-            return dict(self.jobs.get(task_id) or {"auto": False, "limit": None, "note": ""})
+            return dict(self.jobs.get(task_id) or {"auto": False, "limit": None, "note": "", "asks": False})
 
     def set(self, task_id, **changes):
         with self.lock:
             self.jobs[task_id] = {**self.get(task_id), **changes}
         self.wake.set()
+
+    def set_asks(self, task_id, asks):
+        """Remember whether the job has a question only the person can answer."""
+        with self.lock:
+            if task_id in self.jobs:
+                self.jobs[task_id]["asks"] = asks
+
+    def shown_state(self, task_id, state):
+        """A job that is only waiting for auto-approve is still working, as far as the person is concerned."""
+        job = self.get(task_id)
+        return "running" if state == "awaiting_feedback" and job["auto"] and not job["asks"] else state
 
     def step(self):
         """Look after each watched job once. Returns False when there is nothing to watch."""
@@ -367,8 +378,12 @@ class Watch:
                 if state == "running":
                     noca("task", "pause", sandbox(), f"--task-id={task_id}", timeout=120)
                 return
-        if job["auto"] and state == "awaiting_feedback":
-            for question in task_view(task_id)["questions"]:
+        if state != "awaiting_feedback":
+            self.set_asks(task_id, False)
+        elif job["auto"]:
+            questions = task_view(task_id)["questions"]
+            self.set_asks(task_id, any(not q["auto"] for q in questions))
+            for question in questions:
                 if question["auto"] and self.get(task_id)["auto"]:
                     post_answer({"id": task_id, "request": question["id"], "decision": "approve"})
 
@@ -514,7 +529,7 @@ def delete_jobs(ids):
 
 def task_list():
     gone = deleted.ids()
-    known = [{"id": t.get("task_id"), "state": t.get("state"), "query": t.get("original_query") or ""}
+    known = [{"id": t.get("task_id"), "state": watch.shown_state(t.get("task_id"), t.get("state")), "query": t.get("original_query") or ""}
              for t in raw_tasks() if t.get("task_id") not in gone or t.get("state") not in FINISHED]
     ids = {t["id"] for t in known}
     return known + [{"id": j["id"], "state": j["state"], "query": j["query"]}
@@ -652,8 +667,8 @@ def describe_event(event):
         count = len((data["plan"] or {}).get("steps") or [])
         return f"Made a plan with {count} step{'' if count == 1 else 's'}"
     if kind == "request_queued":
-        return {"input": "Asked for your input", "pause": "Pause requested"}.get(data.get("kind"), "Received your message")
-    return "Received your answer" if kind == "response_recorded" else None
+        return {"input": "Asked for approval or an answer", "pause": "Pause requested"}.get(data.get("kind"), "Received your message")
+    return "Got the answer" if kind == "response_recorded" else None
 
 
 def cost_of(model, tokens_in, tokens_out):

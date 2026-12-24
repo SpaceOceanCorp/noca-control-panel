@@ -198,6 +198,20 @@ class WatchTests(Base):
         server.watch.step()
         self.assertEqual(self.approvals(), [])
 
+    def test_list_says_waiting_only_when_the_person_is_needed(self):
+        shown = lambda: next(t["state"] for t in server.task_list() if t["id"] == "a")
+        self.ask(command="state")
+        self.assertEqual(shown(), "awaiting_feedback")
+        server.watch.set("a", auto=True)
+        self.assertEqual(shown(), "running")
+        self.ask("terminal", "terminal_use", shell_command="ls")
+        server.watch.step()
+        self.assertEqual(shown(), "awaiting_feedback")
+        self.noca.tasks["a"]["state"] = "running"
+        server.watch.step()
+        self.ask(command="state")
+        self.assertEqual(shown(), "running")
+
     def test_failure_turns_auto_approve_off(self):
         self.ask(command="state")
         server.watch.set("a", auto=True)
@@ -297,7 +311,7 @@ class ActivityTests(Base):
         self.assertEqual(server.describe_event(failed), "That did not work: no window")
 
     def test_only_real_questions_say_noca_asked(self):
-        for kind, text in {"input": "Asked for your input", "pause": "Pause requested"}.items():
+        for kind, text in {"input": "Asked for approval or an answer", "pause": "Pause requested"}.items():
             self.assertEqual(server.describe_event({"kind": "request_queued", "data": {"kind": kind}}), text)
         self.assertEqual(server.describe_event({"kind": "request_queued", "data": {"kind": "steer"}}),
                          "Received your message")

@@ -392,7 +392,9 @@ function report(){
 function drawJob(){
   $('job').hidden = !view; if (!view) return;
   const s = view.state, live = ['starting','running'].includes(s), done = DONE.includes(s);
-  const label = s === 'awaiting_feedback' && !view.questions.length ? 'Answer received, continuing' : NAMES[s] || s;
+  // Only say "Waiting for you" when there is a question that auto-approve will not answer.
+  const forYou = view.questions.some(q => !q.auto), handled = s === 'awaiting_feedback' && !forYou;
+  const label = !handled ? NAMES[s] || s : view.questions.length ? 'Working (auto-approving)' : 'Answer received, continuing';
   if ($('jobState').textContent !== label) $('jobState').textContent = label;
   $('jobQuery').textContent = view.query;
   rich($('answer'), view.answer); $('answerBox').hidden = !view.answer;
@@ -407,7 +409,7 @@ function drawJob(){
   $('jobMode').textContent = done ? '' : [view.auto === 'all' ? 'Every action is auto-approved, including terminal commands. Press Stop job to end it.' : s === 'queued' && view.auto === 'some' ? 'Browser and desktop actions will be auto-approved.' : '',
     view.limit ? `Pauses at about $${view.limit.toFixed(2)}, while this app is open.` : ''].filter(Boolean).join(' ');
   $('stepsBox').hidden = !view.steps.length;
-  $('steps').replaceChildren(...view.steps.map(x => { const li = el('li'); li.append(el('div', x.text), el('div', [STEP[x.status] || x.status, x.where, x.note].filter(Boolean).join(' · '), 'soft')); return li; }));
+  $('steps').replaceChildren(...view.steps.map(x => { const li = el('li'); li.append(el('div', x.text), el('div', [handled && x.status === 'awaiting_input' ? 'Working' : STEP[x.status] || x.status, x.where, x.note].filter(Boolean).join(' · '), 'soft')); return li; }));
   $('checksBox').hidden = !view.checks.length || s !== 'completed';
   $('checks').replaceChildren(...view.checks.map(x => { const li = el('li'); li.append(el('div', x.text), el('div', [CHECK[x.status] || x.status, x.reason].filter(Boolean).join(' · '), 'soft')); return li; }));
   $('calls').textContent = usage();
