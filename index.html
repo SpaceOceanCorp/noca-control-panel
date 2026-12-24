@@ -240,6 +240,12 @@ ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 
         <h3 id="offTitle">Where the AI runs</h3>
         <div class="switch" role="group" aria-labelledby="offTitle"><button type="button" id="goOnline">Online</button><button type="button" id="goOffline">Offline</button></div>
         <p id="offNow" class="soft"></p>
+        <div id="onPick">
+          <label for="onModel">Online model</label>
+          <select id="onModel"></select>
+          <div class="correct" id="onOther" hidden><input id="onName" type="text" placeholder="Model name, such as claude-opus-5-5" aria-label="Model name" autocomplete="off" spellcheck="false"><button type="button" id="onUse">Use this model</button></div>
+          <p id="onAbout" class="soft" role="status"></p>
+        </div>
         <div class="row"><button type="button" id="offFind">Find models on this computer</button></div>
         <div id="offPick" hidden>
           <label for="offModel">Model</label>
@@ -394,7 +400,7 @@ function drawHealth(){
   $('noDesktop').hidden = state.desktop || state.relay || !state.vm || !!state.starting || following;
   $('problem').textContent = state.problem || ''; $('problem').hidden = !state.problem;
   $('models').textContent = state.models.length ? 'Model: ' + state.models.join(', ') : '';
-  drawKeys(); drawKeep(); if (state.starting) followStart();
+  drawKeys(); drawKeep(); drawOnline(); if (state.starting) followStart();
   if (!busy) $('startBtn').textContent = state.router ? (setup ? 'Start' : 'Replace key') : 'Start';
   $('parts').replaceChildren(...[['Gateway',state.gateway],['Agent',state.sandbox],['Desktop',state.desktop],['Model connection',state.router]]
     .map(([name, ok]) => el('li', name + ': ' + (ok ? 'on' : 'off'), 'pill ' + (ok ? 'good' : 'bad'))));
@@ -460,6 +466,19 @@ function drawKeys(){
     return [label, input];
   }));
 }
+// The online model. Choosing one applies it straight away; "Another model" opens a box for its name.
+let onSeen = '';
+function drawOnline(){
+  const o = state.online; $('onPick').hidden = !o; if (!o) return;
+  const key = JSON.stringify(o); if (key !== onSeen){
+    onSeen = key;
+    const listed = o.choices.some(c => c.id === o.model), extra = !listed && o.model ? [[o.model, o.model]] : !o.model ? [['?', 'Two models in use']] : [];
+    $('onModel').replaceChildren(...[...o.choices.map(c => [c.id, `${c.name}: $${c.in} in, $${c.out} out${c.id === o.default ? ' (default)' : c.tested ? '' : ' (untested)'}`]), ...extra, ['other', 'Another model…']].map(([v, t]) => { const x = el('option', t); x.value = v; return x; }));
+    $('onModel').value = o.model || '?'; $('onOther').hidden = true;
+  }
+  $('onAbout').textContent = [o.choices.length ? 'Prices are per million tokens. If you never choose, NOCA uses the default, which is the only one we have tested.' : 'Type a model name from your provider.', state.offline?.on ? 'Your choice is used when you go back online.' : ''].filter(Boolean).join(' ');
+}
+const useOnline = model => act($('onUse'), 'Switching…', async () => { try { state = await api('/api/model', {model}); $('onName').value = ''; } finally { onSeen = ''; drawOnline(); } });
 let found = [];
 function drawOffline(){
   const o = state.offline || {}; $('goOnline').setAttribute('aria-pressed', String(!o.on)); $('goOffline').setAttribute('aria-pressed', String(!!o.on));
@@ -800,6 +819,8 @@ $('live').onpaste = e => { e.preventDefault(); const text = e.clipboardData.getD
 setInterval(() => { if (state?.desktop && deskShown() && !deskBusy) desk({do:'look'}); }, 700);
 async function findModels(address){ const r = await api('/api/models', address === undefined ? {} : {address}); found = r.models; drawFound();
   if (!found.length) throw new Error('No models were found. Open the program that runs them, such as Ollama or LM Studio, then try again.'); }
+$('onModel').onchange = () => { const v = $('onModel').value; $('onOther').hidden = v !== 'other'; if (v === 'other') $('onName').focus(); else if (v !== '?') useOnline(v); };
+$('onUse').onclick = () => { const v = $('onName').value.trim(); if (v) useOnline(v); else $('onName').focus(); };
 $('offFind').onclick = () => act($('offFind'), 'Looking…', () => findModels());
 $('offLink').onclick = () => act($('offLink'), 'Linking…', () => findModels($('offAddress').value));
 $('offModel').onchange = aboutFound;

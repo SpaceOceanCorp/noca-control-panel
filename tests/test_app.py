@@ -520,7 +520,7 @@ class OfflineTests(Base):
         def ask(*args, timeout=45):
             return {"route": {"routes": self.routes}, "provider": {"providers": self.providers}}.get(args[1]) \
                 if args[0] == "router" else self.noca.json(*args)
-        for owner, name, value in ((server, "noca_json", ask), (server.offline, "tune", lambda mode: self.marks.append(mode)),
+        for owner, name, value in ((server, "noca_json", ask), (server, "health", lambda fresh=False: {}), (server.offline, "tune", lambda mode: self.marks.append(mode)),
                                    (server.offline, "find", lambda address=None: [MODEL, {**MODEL, "id": "g", "tools": False}]),
                                    (local_models, "prepare", lambda m: "noca-" + m["id"]), (server.offline, "bridge", mock.Mock(target=None)),
                                    (server, "port_open", lambda *a: False)):
@@ -559,6 +559,43 @@ class OfflineTests(Base):
         with self.assertRaises(server.AppError):
             server.post_offline({"on": True, "model": MODEL["id"], "address": MODEL["address"]})
         self.assertEqual(self.noca.calls, [])
+
+    def test_choosing_an_online_model(self):
+        self.providers = [{"name": "anthropic", "type": "anthropic", "key_label": "SOME_KEY"}]
+        update = lambda model: [("router", "route", "update", a, "--provider", "anthropic", "--model", model) for a in server.ALIASES]  # noqa: E731
+        server.post_model({"model": "claude-sonnet-5-6"})
+        self.assertEqual(self.noca.calls, update("claude-sonnet-5-6"))
+        self.noca.calls.clear()
+        server.post_model({"model": ""})
+        self.assertEqual(self.noca.calls, update(server.DEFAULT_MODEL))
+        for bad in ("--provider", "a b", "x;y", 5):
+            with self.assertRaises(server.AppError):
+                server.post_model({"model": bad})
+        self.noca.tasks["a"] = {"task_id": "a", "state": "running"}
+        with self.assertRaisesRegex(server.AppError, "current job"):
+            server.post_model({"model": "claude-sonnet-5-6"})
+
+    def test_online_choice_made_offline_waits(self):
+        self.providers = [{"name": "anthropic", "type": "anthropic", "key_label": "SOME_KEY"}]
+        server.offline.switch_on(MODEL["id"], MODEL["address"])
+        self.routes = [{**r, "provider": server.LOCAL_PROVIDER, "model": "x"} for r in self.routes]
+        self.noca.calls.clear()
+        server.post_model({"model": "claude-sonnet-5-6"})
+        self.assertEqual(self.noca.calls, [])
+        server.offline.switch_off()
+        self.assertIn("claude-sonnet-5-6", self.noca.calls[-1])
+
+    def test_default_model_when_none_is_set(self):
+        self.providers, self.routes = [{"name": "anthropic", "type": "anthropic", "key_label": "SOME_KEY"}], []
+        server.online.fill_in()
+        self.assertEqual([(c[2], c[4], c[8]) for c in self.noca.calls], [("add", a, server.DEFAULT_MODEL) for a in server.ALIASES])
+        self.noca.calls.clear()
+        self.providers = [{"name": "other", "type": "openai", "key_label": "X"}]
+        server.online.fill_in()
+        self.assertEqual(self.noca.calls, [])
+
+    def test_every_choice_has_a_price(self):
+        self.assertTrue(all(i in server.PRICES for i, _ in server.CHOICES))
 
     def test_unused_keys_get_a_placeholder(self):
         self.assertEqual(server.offline.missing_keys(), {"SOME_KEY": "not-used-offline"})

@@ -18,7 +18,11 @@ No. A chatbot answers questions. NOCA does tasks on a computer. For a quick ques
 
 ### Which AI does the thinking?
 
-The one you choose when you set up NOCA. We have only tested Claude. **Settings** shows the model you are using.
+The one you choose under **Online model** in **Settings**. If you don't choose, NOCA uses the model it was set up with, or Claude Opus 5.5 if it has none.
+
+Claude Opus 5.5 is the only online model we have tested. The others in the list may behave differently, so try a small job first. Pick **Another model** to type a name yourself. The app can't estimate costs, or pause at your cost limit, for a model it has no price for.
+
+You can't change models while a job is active. To use a model on your own computer instead, press **Offline**.
 
 ### Can I just open the HTML file?
 

@@ -101,7 +101,7 @@ What to expect:
 
 - **When NOCA saves money:** if you run fewer than about 40 to 120 small jobs a month ($0.17 to $0.51 each), it costs less than a $20 plan. The plans also do much more than run jobs, so they are not a like-for-like swap.
 - **When it does not:** if you already pay for a plan, NOCA's cost is on top of it.
-- **A cheaper model:** Claude Sonnet 5.6 costs half as much per token ($2 in, $10 out), so the same job could cost about half. We have not tested it with NOCA, and it may need more steps.
+- **A cheaper model:** Claude Sonnet 5.6 costs half as much per token ($2 in, $10 out), so the same job could cost about half. Choose it under **Online model** in **Settings**. We have not tested it with NOCA, and it may need more steps.
 
 Prices change, so check them before you decide.
 

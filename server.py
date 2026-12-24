@@ -22,6 +22,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import webbrowser
 from pathlib import Path
@@ -44,7 +45,12 @@ PRICES = {
     "claude-fable-5-2": (8, 40), "claude-opus-5-6": (4, 20), "claude-opus-5-5": (4, 20),
     "claude-opus-5": (5, 25), "claude-sonnet-5-6": (2, 10), "claude-sonnet-5-5": (2, 10),
     "claude-sonnet-5": (2, 10), "claude-sonnet-4-6": (3, 15), "claude-haiku-4-5": (1, 5),
+    "claude-haiku-5-5": (0.5, 2.5),  # its price for long prompts; short ones cost less, so this never guesses low
 }
+DEFAULT_MODEL = "claude-opus-5-5"  # used when nobody has chosen one, and the only one tested with NOCA
+CHOICES = [("claude-opus-5-5", "Claude Opus 5.5"), ("claude-opus-5-6", "Claude Opus 5.6"),
+           ("claude-sonnet-5-6", "Claude Sonnet 5.6"), ("claude-haiku-5-5", "Claude Haiku 5.5"),
+           ("claude-fable-5-2", "Claude Fable 5.2")]
 
 
 class AppError(Exception):
@@ -203,14 +209,14 @@ def desktop_open(info):
 
 def health(fresh=False):
     value = {"gateway": False, "sandbox": False, "desktop": False, "relay": False,
-             "models": [], "keys": [], "vm": None}
+             "models": [], "keys": [], "vm": None, "online": None}
     try:
         value["gateway"] = gateway.get(fresh)
         info = setup.get(fresh)
         value.update(sandbox=info["sandbox_ready"], desktop=desktop_open(info),
                      relay=info["relay"] and wake_failed.is_set(),
                      vm=info["vm"], keys=sorted(info["keys"]),
-                     models=sorted({m for m in info["models"].values() if m}))
+                     models=sorted({m for m in info["models"].values() if m}), online=online.view(info))
         if not info["sandbox"]:
             value["problem"] = "NOCA has no sandbox yet. Follow NVIDIA's quickstart to create one."
         elif len(info["models"]) < 2:
@@ -329,6 +335,9 @@ def start_all(keys, save=False):
         progress.begin([])
         running = port_open("127.0.0.1", ROUTER_PORT)
         info = setup.get(fresh=True)
+        if len(info["models"]) < len(ALIASES):
+            online.fill_in()
+            info = setup.get(fresh=True)
         needed = info["keys"]
         keys = {label: keys[label] for label in needed if keys.get(label)}
         stored = bool(needed) and key_store.saved and len(keys) < len(needed) and (bool(keys) or not running)
@@ -554,6 +563,94 @@ class Offline:
 offline = Offline()
 
 
+class Online:
+    """Which model NOCA uses online. If nobody chose one, that is DEFAULT_MODEL."""
+
+    @staticmethod
+    def is_anthropic(provider):
+        return (provider or {}).get("type") == "anthropic"
+
+    def routes(self):
+        """The online routes, also while offline mode is standing in for them."""
+        listed = noca_json("router", "route", "list").get("routes") or []
+        now = {r["alias"]: {"provider": r.get("provider"), "model": r.get("model")} for r in listed
+               if r.get("alias") in ALIASES and r.get("provider") != LOCAL_PROVIDER}
+        return {**(offline.saved.get("before") or {}), **now} if offline.on else now
+
+    def providers(self):
+        return {p.get("name"): p for p in noca_json("router", "provider", "list").get("providers") or []}
+
+    def fill_in(self):
+        """Give NOCA the default model where it has none, if Anthropic is set up."""
+        if offline.on:
+            return
+        routes = self.routes()
+        missing = [a for a in ALIASES if a not in routes]
+        name = next((n for n, p in self.providers().items() if self.is_anthropic(p)), None) if missing else None
+        for alias in missing if name else []:
+            noca("router", "route", "add", "--alias", alias, "--provider", name, "--model", DEFAULT_MODEL, "--timeout", "600")
+
+    def choose(self, model):
+        with offline.lock:
+            self.fill_in()
+            routes, providers = self.routes(), self.providers()
+            if len(routes) < len(ALIASES):
+                raise AppError("NOCA has no online model set up yet. Follow NVIDIA's quickstart first.")
+            used = {r["provider"] for r in routes.values()}
+            claude = all(self.is_anthropic(providers.get(n)) for n in used)
+            if not model:
+                if not claude:
+                    raise AppError("Type the name of a model from your provider.")
+                model = DEFAULT_MODEL
+            if not re.fullmatch(r"[A-Za-z0-9][\w./:@-]{0,119}", model):
+                raise AppError("That does not look like a model name.")
+            if claude:
+                self.check(providers[next(iter(used))], model)
+            new = {alias: {"provider": r["provider"], "model": model} for alias, r in routes.items()}
+            if offline.on:
+                offline.save(before=new)
+                return
+            try:
+                for alias in ALIASES:
+                    noca("router", "route", "update", alias, "--provider", new[alias]["provider"], "--model", model)
+            except AppError:
+                for alias in ALIASES:  # never leave the two halves on different models
+                    quiet(noca, "router", "route", "update", alias, "--provider", routes[alias]["provider"],
+                          "--model", routes[alias]["model"])
+                raise
+
+    @staticmethod
+    def check(provider, model):
+        """Ask Anthropic whether this key can use the model. It is free, and skipped when no key is held."""
+        key = key_store.current.get(provider.get("key_label"))
+        if not key or provider.get("endpoint") != "https://api.anthropic.com":
+            return
+        request = urllib.request.Request("https://api.anthropic.com/v1/models/" + urllib.parse.quote(model, safe=""),
+                                         headers={"x-api-key": key, "anthropic-version": "2023-06-01"})
+        try:
+            with urllib.request.urlopen(request, timeout=20):
+                return
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                raise AppError(f"Your key can't use {model}, or that name is wrong.") from None
+        except OSError:
+            pass  # not being able to ask is no reason to refuse
+
+    def view(self, info):
+        if offline.on:
+            before = offline.saved.get("before") or {}
+            models, claude = [r["model"] for r in before.values()], any("claude" in r["model"] for r in before.values())
+        else:
+            models = [m for m in info["models"].values() if m]
+            claude = not info["keys"] or all(self.is_anthropic(p) for p in info["keys"].values())
+        return {"model": models[0] if len(set(models)) == 1 else None, "default": DEFAULT_MODEL if claude else None,
+                "choices": [{"id": i, "name": n, "in": PRICES[i][0], "out": PRICES[i][1], "tested": i == DEFAULT_MODEL}
+                            for i, n in CHOICES] if claude else []}
+
+
+online = Online()
+
+
 def reconnect():
     """After the app is reopened, make the chosen model on this computer answer again."""
     try:
@@ -590,6 +687,21 @@ def post_offline(body):
             set_reply_limit()
         elif key_store.saved:
             return start_all({})
+    return health(fresh=True)
+
+
+def post_model(body):
+    if busy_job():
+        raise AppError("Stop or finish the current job before you change models.")
+    model = body.get("model", "")
+    if not isinstance(model, str):
+        raise AppError("Choose a model first.")
+    if not start_lock.acquire(blocking=False):
+        raise AppError("Wait until NOCA has started, then change the model.")
+    try:
+        online.choose(model.strip())
+    finally:
+        start_lock.release()
     return health(fresh=True)
 
 
@@ -1474,7 +1586,7 @@ def post_delete(body):
     return {"deleted": count}
 
 
-POSTS = {"/api/key": post_key, "/api/leave": post_leave, "/api/delete": post_delete, "/api/start": post_start, "/api/stop-router": post_stop_router, "/api/run": post_run,
+POSTS = {"/api/model": post_model, "/api/key": post_key, "/api/leave": post_leave, "/api/delete": post_delete, "/api/start": post_start, "/api/stop-router": post_stop_router, "/api/run": post_run,
          "/api/answer": post_answer, "/api/control": post_control,
          "/api/desk": post_desk, "/api/models": post_models, "/api/offline": post_offline, "/api/shutdown": post_shutdown}
 GETS = {"/api/health": health, "/api/progress": progress.view, "/api/tasks": task_list}
