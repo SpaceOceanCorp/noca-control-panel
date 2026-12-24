@@ -365,7 +365,7 @@ function drawHealth(){
   $('overall').className = 'pill ' + (state.ready ? 'good' : 'bad');
   down = state.ready ? 0 : down + 1;
   drawPanels();
-  $('setupTitle').textContent = setup ? 'Start NOCA' : 'Settings';
+  $('setupTitle').textContent = setup ? 'Settings: start NOCA' : 'Settings';
   $('routerStop').hidden = !state.router || !!state.offline?.on;
   $('relay').hidden = state.desktop || !state.relay;
   $('noDesktop').hidden = state.desktop || state.relay || !state.vm;
@@ -628,7 +628,13 @@ function drawQuestions(){
   }));
 }
 
-$('settings').onclick = $('setupClose').onclick = () => { settingsOpen = helpOpen || !settingsOpen; helpOpen = false; drawPanels(); };
+$('setupClose').onclick = () => { settingsOpen = false; drawPanels(); };
+$('settings').onclick = () => {
+  const showing = !$('setup').hidden, needed = !!state && !state.ready;
+  settingsOpen = !showing || needed; helpOpen = false; drawPanels();
+  // Before NOCA has started, Settings is already on screen, so point at it instead of seeming to do nothing.
+  if (showing && needed){ $('setup').animate?.([{outline:'3px solid var(--accent)'}, {outline:'3px solid transparent'}], 1200); ($('keys').querySelector('input') || $('startBtn')).focus(); }
+};
 $('help').onclick = $('helpClose').onclick = () => { helpOpen = !helpOpen; drawPanels(); };
 $('where').onclick = () => { helpOpen = true; drawPanels(); };
 $('tabs').onclick = e => { const b = e.target.closest('button'); if (!b) return; tab = b.dataset.tab; drawTabs(); if (tab === 'activity') $('activity').scrollTop = $('activity').scrollHeight; };
