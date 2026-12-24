@@ -1,0 +1,775 @@
+#!/usr/bin/env python3
+"""NOCA Control Panel: a local web page that runs NVIDIA NOCA for you.
+
+Runs on Linux, macOS or WSL with only the Python standard library. It listens
+on 127.0.0.1 only. API keys are passed to NOCA's router and are never written
+to disk or logged by this app.
+"""
+import http.server
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+import webbrowser
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+TASK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+SHOT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.png")
+MAX_BODY = 64 * 1024
+VM_PORTS = (8000, 8001, 8002)
+MULTIPASS = ("multipass", "/mnt/c/Program Files/Multipass/bin/multipass.exe")
+EDGE = "/mnt/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
+ASSETS = {"/assets/space-ocean-black.png", "/assets/space-ocean-white.png"}
+FINISHED = ("completed", "failed", "stopped")
+# US dollars per million tokens (input, output). List prices, December 2026.
+PRICES_DATE = "December 2026"
+PRICES = {
+    "claude-fable-5-2": (8, 40), "claude-opus-5-6": (4, 20), "claude-opus-5-5": (4, 20),
+    "claude-opus-5": (5, 25), "claude-sonnet-5-6": (2, 10), "claude-sonnet-5-5": (2, 10),
+    "claude-sonnet-5": (2, 10), "claude-sonnet-4-6": (3, 15), "claude-haiku-4-5": (1, 5),
+}
+
+
+class AppError(Exception):
+    """A problem that is safe and useful to show to the user."""
+
+
+def load_config(path=HERE / "config.json"):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        data = {}
+    except ValueError:
+        sys.exit("config.json is not valid JSON.")
+    if not isinstance(data, dict):
+        sys.exit("config.json must hold one JSON object.")
+    return data
+
+
+CONFIG = load_config()
+PORT = int(os.environ.get("NOCA_APP_PORT") or CONFIG.get("port", 8791))
+ROUTER_PORT = int(CONFIG.get("router_port", 8090))
+REPLY_LIMIT = int(CONFIG.get("reply_limit", 16000))
+TOKEN = secrets.token_urlsafe(32)
+HOSTS = {f"localhost:{PORT}", f"127.0.0.1:{PORT}"}
+ORIGINS = {f"http://{h}" for h in HOSTS}
+
+
+# ---------------------------------------------------------------- NOCA itself
+
+def noca_path():
+    chosen = os.environ.get("NOCA_BIN") or CONFIG.get("noca")
+    if chosen:
+        return str(Path(chosen).expanduser())
+    return shutil.which("noca") or str(Path.home() / ".local" / "bin" / "noca")
+
+
+def noca(*args, timeout=45, env=None):
+    try:
+        done = subprocess.run([noca_path(), *args], capture_output=True, text=True, timeout=timeout,
+                              stdin=subprocess.DEVNULL, env=env)
+    except (FileNotFoundError, PermissionError):
+        raise AppError("The NOCA program was not found. Install NOCA, or set its path in config.json.") from None
+    except subprocess.TimeoutExpired:
+        raise AppError("NOCA took too long to answer. Try again in a moment.") from None
+    if done.returncode:
+        text = (done.stderr or done.stdout).strip().splitlines()
+        raise AppError(text[-1][:400] if text else "NOCA reported a problem with no details.")
+    return done.stdout
+
+
+def noca_json(*args, timeout=45):
+    try:
+        return json.loads(noca(*args, "-o", "json", timeout=timeout))
+    except json.JSONDecodeError:
+        raise AppError("NOCA sent back something this app could not read.") from None
+
+
+def port_open(host, port, timeout=1.0):
+    try:
+        with socket.create_connection((host, port), timeout):
+            return True
+    except (OSError, OverflowError):
+        return False
+
+
+class Cached:
+    """Remember a slow answer for a while. Errors are not remembered."""
+
+    def __init__(self, work, seconds):
+        self.work, self.seconds = work, seconds
+        self.lock, self.at, self.value = threading.Lock(), None, None
+
+    def get(self, fresh=False):
+        with self.lock:
+            if fresh or self.at is None or time.monotonic() - self.at > self.seconds:
+                self.value = self.work()
+                self.at = time.monotonic()
+            return self.value
+
+
+def pick_sandbox(boxes):
+    wanted = CONFIG.get("sandbox")
+    if wanted:
+        return next((b for b in boxes if wanted in (b.get("id"), b.get("name"))), None)
+    linked = [b for b in boxes if b.get("linked_vm")] or boxes
+    return next((b for b in linked if b.get("state") == "ready"), linked[0] if linked else None)
+
+
+def wsl_host():
+    """The Windows side of a WSL network, or None when this is not WSL."""
+    try:
+        if "microsoft" not in Path("/proc/version").read_text().lower():
+            return None
+        for line in Path("/proc/net/route").read_text().splitlines()[1:]:
+            parts = line.split()
+            if parts[1] == "00000000":
+                return socket.inet_ntoa(bytes.fromhex(parts[2])[::-1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def read_setup():
+    box = pick_sandbox(noca_json("sandbox", "list").get("sandboxes") or []) or {}
+    vms = noca_json("vm", "list").get("vms") or []
+    vm = next((v for v in vms if v.get("id") == box.get("linked_vm")), {})
+    providers = {p.get("name"): p for p in noca_json("router", "provider", "list").get("providers") or []}
+    models, keys = {}, {}
+    for route in noca_json("router", "route", "list").get("routes") or []:
+        provider = providers.get(route.get("provider")) or {}
+        if route.get("alias") in ("noca/planning", "noca/general"):
+            models[route["alias"]] = route.get("model")
+            if provider.get("key_label"):
+                keys[provider["key_label"]] = provider
+    return {
+        "sandbox": box.get("id"), "sandbox_ready": box.get("state") == "ready" and bool(box.get("linked_vm")),
+        "vm": vm.get("id"), "host": vm.get("address"), "models": models, "keys": keys,
+        "relay": bool(vm.get("address")) and vm.get("address") == wsl_host(),
+    }
+
+
+setup = Cached(read_setup, 30)
+gateway = Cached(lambda: noca_json("gateway", "status").get("status") == "connected", 20)
+
+
+def sandbox():
+    name = setup.get()["sandbox"]
+    if not name:
+        raise AppError("NOCA has no sandbox yet. Follow NVIDIA's quickstart to create one and link it to a desktop.")
+    return name
+
+
+def desktop_open(info):
+    return bool(info["host"]) and all(port_open(info["host"], p) for p in VM_PORTS)
+
+
+def health(fresh=False):
+    value = {"gateway": False, "sandbox": False, "desktop": False, "relay": False,
+             "models": [], "keys": [], "vm": None}
+    try:
+        value["gateway"] = gateway.get(fresh)
+        info = setup.get(fresh)
+        value.update(sandbox=info["sandbox_ready"], desktop=desktop_open(info), relay=info["relay"],
+                     vm=info["vm"], keys=sorted(info["keys"]),
+                     models=sorted({m for m in info["models"].values() if m}))
+        if not info["sandbox"]:
+            value["problem"] = "NOCA has no sandbox yet. Follow NVIDIA's quickstart to create one."
+        elif len(info["models"]) < 2:
+            value["problem"] = "NOCA needs a model for both noca/planning and noca/general."
+    except AppError as error:
+        value["problem"] = str(error)
+    value["router"] = port_open("127.0.0.1", ROUTER_PORT)
+    value["ready"] = all(value[k] for k in ("gateway", "sandbox", "desktop", "router"))
+    return value
+
+
+# ------------------------------------------------------------- Starting it up
+
+start_lock = threading.Lock()
+
+
+def check_key(provider, key):
+    """Ask Anthropic for its model list. This costs nothing and proves the key works."""
+    if provider.get("type") != "anthropic" or provider.get("endpoint") != "https://api.anthropic.com":
+        return
+    request = urllib.request.Request("https://api.anthropic.com/v1/models?limit=1",
+                                     headers={"x-api-key": key, "anthropic-version": "2023-06-01"})
+    try:
+        with urllib.request.urlopen(request, timeout=20):
+            return
+    except urllib.error.HTTPError as error:
+        if error.code in (401, 403):
+            raise AppError("Anthropic did not accept that API key. Check it and paste it again.") from None
+        raise AppError(f"Anthropic answered with error {error.code}. Try again in a moment.") from None
+    except OSError:
+        raise AppError("Could not reach Anthropic. Check your internet connection.") from None
+
+
+def wake_desktop(info):
+    name = CONFIG.get("multipass_vm")
+    program = next((p for p in map(shutil.which, MULTIPASS) if p), None)
+    if not name or not program:
+        return
+    try:
+        subprocess.run([program, "start", name], capture_output=True, timeout=150, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return
+    for _ in range(20):
+        if desktop_open(info):
+            return
+        time.sleep(2)
+
+
+def start_all(keys):
+    if not start_lock.acquire(blocking=False):
+        raise AppError("NOCA is already starting.")
+    try:
+        running = port_open("127.0.0.1", ROUTER_PORT)
+        info = setup.get(fresh=True)
+        needed = info["keys"]
+        keys = {label: keys[label] for label in needed if keys.get(label)}
+        if (keys or not running) and len(keys) < len(needed):
+            missing = ", ".join(sorted(set(needed) - set(keys)))
+            raise AppError(f"Paste your API key first ({missing}).")
+        for label, key in keys.items():
+            if not re.fullmatch(r"[\x21-\x7e]{8,400}", key):
+                raise AppError("That does not look like an API key.")
+            check_key(needed[label], key)
+        if not gateway.get(fresh=True):
+            noca("gateway", "start", timeout=150)
+        if not desktop_open(info):
+            wake_desktop(info)
+        if keys or not running:
+            if running:
+                noca("router", "stop")
+            noca("router", "start", env={**os.environ, **keys})
+        for _ in range(20):
+            if port_open("127.0.0.1", ROUTER_PORT):
+                break
+            time.sleep(0.5)
+        state = health(fresh=True)
+        if state["sandbox"] and state["router"]:
+            noca("router", "probe", sandbox())
+            set_reply_limit()
+        return state
+    finally:
+        start_lock.release()
+
+
+def container():
+    try:
+        done = subprocess.run(["docker", "ps", "--filter", f"name=--{sandbox()}-", "--format", "{{.Names}}"],
+                              capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    names = [n for n in done.stdout.split() if not n.endswith("-supervisor")]
+    return names[0] if len(names) == 1 else None
+
+
+def in_container(*args, stdin=None):
+    name = container()
+    if not name:
+        raise AppError("The NOCA sandbox is not running. Check that Docker is open.")
+    try:
+        return subprocess.run(["docker", "exec", *(["-i"] if stdin else []), name, *args],
+                              capture_output=True, timeout=25, input=stdin or b"")
+    except (OSError, subprocess.TimeoutExpired):
+        raise AppError("The NOCA sandbox did not answer. Try again in a moment.") from None
+
+
+def set_reply_limit():
+    """Claude needs a reply limit that NOCA 0.0.2 leaves out; see reply_limit.py."""
+    if not any(p.get("type") == "anthropic" for p in setup.get()["keys"].values()):
+        return
+    done = in_container("python3", "-", str(REPLY_LIMIT), stdin=(HERE / "reply_limit.py").read_bytes())
+    if done.returncode:
+        raise AppError("Could not prepare NOCA's settings for Claude.")
+
+
+# ----------------------------------------------------------------------- Jobs
+
+REASONS = {
+    "model_http_401": "The model provider did not accept the API key. Enter it again under Settings.",
+    "model_http_403": "The model provider refused the request for this API key.",
+    "model_http_400": "The model provider refused the request (error 400). Check that your API credit has not "
+                      "run out, then try again.",
+    "model_http_429": "The provider's rate limit was reached. Wait a minute and try again.",
+    "model_timeout": "The model took too long to answer. Try again.",
+    "model_request_budget_exhausted": "The job used up its allowed number of model requests.",
+}
+PROFILES = {"computer_use": "Desktop", "browser_use": "Browser", "terminal_use": "Terminal"}
+
+
+def readable(reason):
+    return REASONS.get(reason, reason)
+
+
+def blank_view(job):
+    return {"id": job["id"], "query": job["query"], "state": job["state"], "calls": 0, "steps": [],
+            "questions": [], "answer": job.get("error", ""), "checks": []}
+
+
+class Queue:
+    """Runs jobs one after another, because they all share one desktop."""
+
+    def __init__(self):
+        self.lock, self.wake, self.jobs = threading.RLock(), threading.Event(), []
+
+    def add(self, query, unattended):
+        job = {"id": time.strftime("job-%Y%m%d-%H%M%S-") + secrets.token_hex(2), "query": query,
+               "unattended": unattended, "state": "queued"}
+        with self.lock:
+            if sum(j["state"] == "queued" for j in self.jobs) >= 50:
+                raise AppError("There are already 50 jobs waiting.")
+            self.jobs.append(job)
+        self.wake.set()
+        return job["id"]
+
+    def find(self, task_id):
+        with self.lock:
+            return next((dict(j) for j in self.jobs if j["id"] == task_id), None)
+
+    def all(self):
+        with self.lock:
+            return [dict(j) for j in self.jobs]
+
+    def cancel(self, task_id):
+        with self.lock:
+            for job in self.jobs:
+                if job["id"] == task_id and job["state"] == "queued":
+                    job.update(state="stopped", error="Removed from the queue before it started.")
+                    return True
+        return False
+
+    def step(self):
+        """Start the next job if the desktop is free. Returns False when nothing is waiting."""
+        if not any(j["state"] == "queued" for j in self.all()):
+            return False
+        if busy_job():
+            return True
+        with self.lock:
+            job = next((j for j in self.jobs if j["state"] == "queued"), None)
+            if not job:
+                return False
+            job["state"] = "starting"
+        try:
+            set_reply_limit()
+            args = ["task", "start", sandbox(), f"--task-id={job['id']}", f"--query={job['query']}"]
+            if job["unattended"]:
+                args.append("--approve-tools")
+            noca(*args, timeout=120)
+        except AppError as error:
+            with self.lock:
+                job.update(state="failed", error=str(error))
+        else:
+            with self.lock:
+                self.jobs.remove(job)
+        return True
+
+    def run(self):
+        while True:
+            try:
+                waiting = self.step()
+            except Exception as error:  # keep the queue alive; the next pass tries again
+                print("queue:", type(error).__name__, flush=True)
+                waiting = True
+            self.wake.wait(3 if waiting else 60)
+            self.wake.clear()
+
+
+queue = Queue()
+
+
+def raw_tasks():
+    return noca_json("task", "list", sandbox()).get("tasks") or []
+
+
+def busy_job(ignore=None):
+    return next((t.get("task_id") for t in raw_tasks() if t.get("task_id") != ignore
+                 and t.get("state") in ("starting", "running", "awaiting_feedback")), None)
+
+
+def task_list():
+    known = [{"id": t.get("task_id"), "state": t.get("state"), "query": t.get("original_query") or ""}
+             for t in raw_tasks()]
+    ids = {t["id"] for t in known}
+    return known + [{"id": j["id"], "state": j["state"], "query": j["query"]}
+                    for j in queue.all() if j["id"] not in ids]
+
+
+def task_view(task_id):
+    local = queue.find(task_id)
+    if local and local["state"] in ("queued", "stopped"):
+        return blank_view(local)
+    try:
+        raw = noca_json("task", "status", sandbox(), "--task-id", task_id)
+    except AppError:
+        if local:
+            return blank_view(local)
+        raise
+    return shape_task(task_id, raw)
+
+
+def shape_task(task_id, raw):
+    final = raw.get("final") or {}
+    results = {}
+    for item in raw.get("steps") or []:
+        output = item.get("output") or {}
+        results[item.get("step_id")] = {"status": item.get("status"),
+                                        "note": output.get("conclusion") or item.get("error") or ""}
+    plan = raw.get("plan") or []
+    if isinstance(plan, dict):
+        plan = plan.get("steps") or []
+    definitions = (raw.get("checkpoint") or {}).get("step_definitions") or {}
+    steps = []
+    for item in plan:
+        known, done = definitions.get(item.get("id")) or {}, results.get(item.get("id"), {})
+        steps.append({
+            "text": item.get("description") or known.get("description") or item.get("id"),
+            "where": PROFILES.get(item.get("profile") or known.get("profile"), ""),
+            "status": done.get("status") or "waiting", "note": done.get("note", ""),
+        })
+    questions = []
+    for item in raw.get("requests") or []:
+        if item.get("kind") != "input" or item.get("status") != "pending":
+            continue
+        payload = item.get("payload") or {}
+        questions.append({
+            "id": item.get("id"), "question": payload.get("question") or "NOCA needs your input.",
+            "approvals": [{"tool": a.get("tool"), "where": PROFILES.get(a.get("profile"), ""),
+                           "args": a.get("args")} for a in payload.get("approvals") or []],
+        })
+    return {
+        "id": task_id, "query": raw.get("original_query") or "", "state": raw.get("state"),
+        "calls": raw.get("used_requests") or 0, "steps": steps, "questions": questions,
+        "answer": readable(final.get("conclusion") or ""),
+        "checks": [{"text": r.get("requirement"), "status": r.get("status"),
+                    "reason": readable(r.get("reason") or "")} for r in final.get("requirements") or []],
+    }
+
+
+# ------------------------------------------------------------ Activity and cost
+
+def describe_tool(tool, args):
+    args = {k: v for k, v in (args or {}).items() if v not in (None, "", [], {})}
+    name = {"computer": "Desktop", "browser": "Browser", "terminal": "Terminal"}.get(tool, tool or "Tool")
+    if args.get("shell_command"):
+        return f"{name}: {args['shell_command']}"[:400]
+    action = args.pop("action", None) or args.pop("command", None) or ""
+    if not isinstance(action, str):
+        action = json.dumps(action)
+    detail = ", ".join(f"{k} {v if isinstance(v, (str, int, float)) else json.dumps(v)}" for k, v in args.items())
+    return (f"{name}: {action.replace('_', ' ')}" + (f" ({detail})" if detail else ""))[:400]
+
+
+def describe_event(event):
+    """Turn one NOCA event into a plain line, or None when it is only bookkeeping."""
+    data, kind = event.get("data") or {}, event.get("kind")
+    if kind == "audit":
+        name = data.get("event")
+        if name == "tool_started":
+            return describe_tool(data.get("tool"), data.get("arguments"))
+        if name == "tool_finished":
+            result = data.get("result")
+            problem = result.get("error") if isinstance(result, dict) else None
+            return f"That did not work: {problem}"[:400] if problem else None
+        if name == "model_error":
+            return "The model request failed"
+        if name == "model_response" and data.get("phase") == "assessment":
+            return "Checked the result against your request"
+        return None
+    if kind == "progress" and data.get("plan"):
+        count = len((data["plan"] or {}).get("steps") or [])
+        return f"Made a plan with {count} step{'' if count == 1 else 's'}"
+    if kind == "request_queued":
+        return {"input": "Asked for your input", "pause": "Pause requested"}.get(data.get("kind"), "Received your message")
+    return "Received your answer" if kind == "response_recorded" else None
+
+
+def cost_of(model, tokens_in, tokens_out):
+    price = PRICES.get(model)
+    if not price:
+        return None
+    return (tokens_in * price[0] + tokens_out * price[1]) / 1_000_000
+
+
+class Activity:
+    """Reads only new events each time, because long jobs write a lot of them."""
+
+    def __init__(self):
+        self.lock, self.jobs = threading.Lock(), {}
+
+    def get(self, task_id):
+        with self.lock:
+            job = self.jobs.setdefault(task_id, {"after": 0, "lines": [], "in": 0, "out": 0,
+                                                 "cost": 0.0, "priced": True})
+            if queue.find(task_id):
+                return self.view(job)
+            events = noca_json("task", "events", sandbox(), "--task-id", task_id,
+                               "--after", str(job["after"])).get("events") or []
+            for event in events:
+                self.add(job, event)
+            job["lines"] = job["lines"][-400:]
+            return self.view(job)
+
+    @staticmethod
+    def add(job, event):
+        job["after"] = max(job["after"], int(event.get("seq") or 0))
+        data = event.get("data") or {}
+        if event.get("kind") == "audit" and data.get("event") == "model_response":
+            usage = data.get("usage") or {}
+            tokens_in, tokens_out = int(usage.get("input_tokens") or 0), int(usage.get("output_tokens") or 0)
+            cost = cost_of((data.get("response") or {}).get("model_name"), tokens_in, tokens_out)
+            job["in"] += tokens_in
+            job["out"] += tokens_out
+            if cost is None:
+                job["priced"] = False
+            else:
+                job["cost"] += cost
+        line = describe_event(event)
+        if line:
+            job["lines"].append({"at": data.get("timestamp"), "text": line})
+
+    @staticmethod
+    def view(job):
+        return {"lines": job["lines"], "tokens_in": job["in"], "tokens_out": job["out"],
+                "cost": round(job["cost"], 4) if job["priced"] and job["in"] else None,
+                "prices": PRICES_DATE}
+
+
+activity = Activity()
+
+
+def screenshots(task_id):
+    done = in_container("sh", "-c", 'cd "/app/.noca_runs/workspace/$1/artifacts" 2>/dev/null && ls -tr -- *.png',
+                        "sh", task_id)
+    return [n for n in done.stdout.decode("utf-8", "replace").split("\n") if SHOT.fullmatch(n)]
+
+
+def screenshot(task_id, name):
+    done = in_container("cat", f"/app/.noca_runs/workspace/{task_id}/artifacts/{name}")
+    return done.stdout if done.returncode == 0 and done.stdout.startswith(b"\x89PNG") else None
+
+
+# ------------------------------------------------------------ Requests from the page
+
+def need_task(body):
+    task_id = body.get("id")
+    if not isinstance(task_id, str) or not TASK_ID.fullmatch(task_id):
+        raise AppError("That job name is not valid.")
+    return task_id
+
+
+def need_text(body, name, limit, what):
+    text = body.get(name)
+    if not isinstance(text, str) or not text.strip():
+        raise AppError(f"Type {what} first.")
+    if len(text) > limit:
+        raise AppError(f"That is too long. Keep it under {limit:,} characters.")
+    return text.strip()
+
+
+def post_start(body):
+    keys = body.get("keys") or {}
+    if not isinstance(keys, dict) or not all(isinstance(v, str) for v in keys.values()):
+        raise AppError("That does not look like an API key.")
+    return start_all({k: v.strip() for k, v in keys.items()})
+
+
+def post_stop_router(_body):
+    noca("router", "stop")
+    return health()
+
+
+def post_run(body):
+    query = need_text(body, "query", 20000, "what you want NOCA to do")
+    if not health()["ready"]:
+        raise AppError("NOCA is not ready yet. Press Start first.")
+    return {"id": queue.add(query, body.get("unattended") is True)}
+
+
+def post_answer(body):
+    task_id = need_task(body)
+    request_id = body.get("request")
+    if not isinstance(request_id, str) or not TASK_ID.fullmatch(request_id):
+        raise AppError("That request is not valid.")
+    args = ["task", "respond", sandbox(), f"--task-id={task_id}", f"--request-id={request_id}"]
+    if body.get("decision") in ("approve", "deny"):
+        args.append(f"--decision={body['decision']}")
+    else:
+        args.append("--message=" + need_text(body, "message", 10000, "your answer"))
+    noca(*args)
+    if not task_view(task_id)["questions"]:
+        noca("task", "start", sandbox(), f"--task-id={task_id}", timeout=120)
+    return task_view(task_id)
+
+
+def post_control(body):
+    task_id = need_task(body)
+    action = body.get("action")
+    name = f"--task-id={task_id}"
+    if action == "stop":
+        if not queue.cancel(task_id):
+            noca("task", "stop", sandbox(), name, timeout=120)
+    elif action == "pause":
+        noca("task", "pause", sandbox(), name, timeout=120)
+    elif action == "resume":
+        if busy_job(ignore=task_id):
+            raise AppError("Another job is using the desktop. Wait for it to finish, or stop it first.")
+        noca("task", "start", sandbox(), name, timeout=120)
+    elif action == "correct":
+        noca("task", "inject", sandbox(), name, "--message=" + need_text(body, "message", 10000, "your correction"))
+    else:
+        raise AppError("Unknown action.")
+    return task_view(task_id)
+
+
+POSTS = {"/api/start": post_start, "/api/stop-router": post_stop_router, "/api/run": post_run,
+         "/api/answer": post_answer, "/api/control": post_control}
+GETS = {"/api/health": health, "/api/tasks": task_list}
+JOB_GETS = {"task": task_view, "activity": activity.get, "shots": screenshots}
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    server_version = "NOCAControlPanel"
+    sys_version = ""
+
+    def log_message(self, *_args):
+        pass
+
+    def reply(self, code, data, kind="application/json", extra=None):
+        if not isinstance(data, bytes):
+            data = json.dumps(data).encode()
+        self.send_response(code)
+        for name, value in {"Content-Type": kind, "Content-Length": str(len(data)),
+                            "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+                            "Referrer-Policy": "no-referrer", **(extra or {})}.items():
+            self.send_header(name, value)
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def allowed(self, api):
+        if self.headers.get("Host") not in HOSTS:
+            return False
+        if not api:
+            return True
+        origin = self.headers.get("Origin")
+        if origin is not None and origin not in ORIGINS:
+            return False
+        if self.command == "POST" and origin is None:
+            return False
+        return secrets.compare_digest(self.headers.get("X-App-Token", "").encode(), TOKEN.encode())
+
+    def guarded(self, work):
+        try:
+            self.reply(200, work())
+        except AppError as error:
+            self.reply(400, {"error": str(error)})
+        except Exception as error:  # keep the page alive and avoid leaking details
+            print("error:", type(error).__name__, flush=True)
+            self.reply(500, {"error": "Something went wrong in the app. Try again."})
+
+    def page(self):
+        nonce = secrets.token_urlsafe(16)
+        page = (HERE / "index.html").read_text(encoding="utf-8")
+        page = page.replace("__TOKEN__", TOKEN).replace("__NONCE__", nonce)
+        policy = (f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
+                  "img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; "
+                  "frame-ancestors 'none'")
+        self.reply(200, page.encode(), "text/html; charset=utf-8", {"Content-Security-Policy": policy})
+
+    def do_GET(self):
+        path = self.path.partition("?")[0]
+        public = path == "/" or path in ASSETS
+        if not self.allowed(api=not public):
+            return self.reply(403, {"error": "Not allowed."})
+        if path == "/":
+            return self.page()
+        if path in ASSETS:
+            return self.reply(200, (HERE / path[1:]).read_bytes(), "image/png")
+        if path in GETS:
+            return self.guarded(GETS[path])
+        parts = path.split("/")[2:]
+        if len(parts) == 2 and parts[0] in JOB_GETS and TASK_ID.fullmatch(parts[1]):
+            return self.guarded(lambda: JOB_GETS[parts[0]](parts[1]))
+        if len(parts) == 3 and parts[0] == "shot" and TASK_ID.fullmatch(parts[1]) and SHOT.fullmatch(parts[2]):
+            try:
+                image = screenshot(parts[1], parts[2])
+            except AppError:
+                image = None
+            return self.reply(200, image, "image/png") if image else self.reply(404, {"error": "Not found."})
+        return self.reply(404, {"error": "Not found."})
+
+    def do_POST(self):
+        if not self.allowed(api=True):
+            return self.reply(403, {"error": "Not allowed."})
+        work = POSTS.get(self.path)
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            size = -1
+        if not work or not 0 <= size <= MAX_BODY:
+            return self.reply(404 if not work else 413, {"error": "Not accepted."})
+        try:
+            body = json.loads(self.rfile.read(size) or b"{}")
+            if not isinstance(body, dict):
+                raise ValueError
+        except ValueError:
+            return self.reply(400, {"error": "The page sent something unreadable."})
+        return self.guarded(lambda: work(body))
+
+
+def open_page():
+    url = f"http://localhost:{PORT}/"
+    if not wsl_host():
+        if not webbrowser.open(url):
+            print(f"Open {url} in your browser.", flush=True)
+        return
+    command = [EDGE, f"--app={url}", "--window-size=1240,940"] if os.path.exists(EDGE) \
+        else ["/mnt/c/Windows/explorer.exe", url]
+    try:
+        subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, cwd="/mnt/c", start_new_session=True)
+    except OSError:
+        print(f"Open {url} in your browser.", flush=True)
+
+
+class Server(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+
+
+def main():
+    show = "--no-window" not in sys.argv
+    try:
+        server = Server(("127.0.0.1", PORT), Handler)
+    except OSError:
+        print(f"Port {PORT} is in use, so the app is probably already open.", flush=True)
+        if show:
+            open_page()
+        return
+    threading.Thread(target=queue.run, daemon=True).start()
+    print(f"NOCA Control Panel is running at http://localhost:{PORT}/\n"
+          "Keep this window open; close it to quit the app.", flush=True)
+    if show:
+        threading.Timer(0.5, open_page).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

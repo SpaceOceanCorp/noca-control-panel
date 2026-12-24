@@ -1,0 +1,8 @@
+{
+  "noca": "~/.local/bin/noca",
+  "sandbox": "my-sandbox",
+  "port": 8791,
+  "router_port": 8090,
+  "reply_limit": 16000,
+  "multipass_vm": "my-multipass-vm"
+}

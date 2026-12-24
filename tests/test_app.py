@@ -1,0 +1,235 @@
+"""Run with: python3 -m unittest discover tests
+
+NOCA itself is replaced by a stand-in, so nothing here costs money.
+"""
+import http.client
+import json
+import sys
+import threading
+import tomllib
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import reply_limit  # noqa: E402
+import server  # noqa: E402
+
+SETUP = {"sandbox": "box", "sandbox_ready": True, "vm": "desk", "host": "127.0.0.1", "relay": False,
+         "models": {"noca/planning": "claude-opus-5-5", "noca/general": "claude-opus-5-5"},
+         "keys": {"ANTHROPIC_API_KEY": {"type": "anthropic", "endpoint": "https://api.anthropic.com"}}}
+
+
+class FakeNoca:
+    def __init__(self):
+        self.calls, self.tasks, self.events, self.fail_start = [], {}, [], False
+
+    def run(self, *args, timeout=45, env=None):
+        self.calls.append(args)
+        if args[:2] == ("task", "start"):
+            if self.fail_start:
+                raise server.AppError("start failed")
+            task = next(a for a in args if a.startswith("--task-id="))[10:]
+            query = next((a[8:] for a in args if a.startswith("--query=")), "")
+            self.tasks[task] = {"task_id": task, "state": "running", "original_query": query}
+        return ""
+
+    def json(self, *args, timeout=45):
+        if args[:2] == ("task", "list"):
+            return {"tasks": list(self.tasks.values())}
+        if args[:2] == ("task", "status"):
+            if args[-1] not in self.tasks:
+                raise server.AppError("not found")
+            return self.tasks[args[-1]]
+        if args[:2] == ("task", "events"):
+            after = int(args[-1])
+            self.calls.append(args)
+            return {"events": [e for e in self.events if e["seq"] > after]}
+        raise AssertionError(args)
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.noca = FakeNoca()
+        for name, value in {"noca": self.noca.run, "noca_json": self.noca.json, "sandbox": lambda: "box",
+                            "set_reply_limit": lambda: None, "queue": server.Queue()}.items():
+            patch = mock.patch.object(server, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+
+class QueueTests(Base):
+    def test_jobs_run_one_at_a_time_in_order(self):
+        first, second = server.queue.add("one", False), server.queue.add("two", True)
+        self.assertTrue(server.queue.step())
+        self.assertEqual(list(self.noca.tasks), [first])
+        self.assertTrue(server.queue.step())
+        self.assertEqual(list(self.noca.tasks), [first])
+        self.assertEqual([t["state"] for t in server.task_list()], ["running", "queued"])
+        self.noca.tasks[first]["state"] = "completed"
+        server.queue.step()
+        self.assertEqual(list(self.noca.tasks), [first, second])
+        self.assertFalse(server.queue.step())
+
+    def test_job_waiting_for_the_user_holds_the_queue(self):
+        self.noca.tasks["x"] = {"task_id": "x", "state": "awaiting_feedback"}
+        server.queue.add("one", False)
+        server.queue.step()
+        self.assertEqual(list(self.noca.tasks), ["x"])
+
+    def test_approval_is_skipped_only_when_asked(self):
+        server.queue.add("careful", False)
+        server.queue.step()
+        self.assertNotIn("--approve-tools", self.noca.calls[-1])
+        self.noca.tasks.clear()
+        server.queue.add("trusted", True)
+        server.queue.step()
+        self.assertIn("--approve-tools", self.noca.calls[-1])
+
+    def test_cancel_before_start(self):
+        job = server.queue.add("one", False)
+        view = server.post_control({"id": job, "action": "stop"})
+        self.assertEqual(view["state"], "stopped")
+        self.assertFalse(server.queue.step())
+        self.assertEqual(self.noca.calls, [])
+
+    def test_failed_start_is_reported_and_queue_continues(self):
+        self.noca.fail_start = True
+        job = server.queue.add("one", False)
+        server.queue.step()
+        self.assertEqual((server.task_view(job)["state"], server.task_view(job)["answer"]), ("failed", "start failed"))
+        self.noca.fail_start = False
+        server.queue.add("two", False)
+        server.queue.step()
+        self.assertEqual(len(self.noca.tasks), 1)
+
+    def test_resume_refused_while_another_job_runs(self):
+        self.noca.tasks = {"a": {"task_id": "a", "state": "paused"}, "b": {"task_id": "b", "state": "running"}}
+        with self.assertRaises(server.AppError):
+            server.post_control({"id": "a", "action": "resume"})
+
+    def test_text_cannot_become_an_option(self):
+        server.queue.add("--approve-tools", False)
+        server.queue.step()
+        self.assertIn("--query=--approve-tools", self.noca.calls[-1])
+        self.assertNotIn("--approve-tools", self.noca.calls[-1])
+
+
+class ActivityTests(Base):
+    def event(self, seq, model="claude-opus-5-5"):
+        return {"seq": seq, "kind": "audit", "data": {
+            "event": "model_response", "phase": "executor", "response": {"model_name": model},
+            "usage": {"input_tokens": 1_000_000, "output_tokens": 100_000}}}
+
+    def test_cost_counts_each_event_once(self):
+        self.noca.events = [self.event(5)]
+        activity = server.Activity()
+        self.assertEqual(activity.get("j")["cost"], 6.0)
+        self.noca.events.append(self.event(6))
+        self.assertEqual(activity.get("j")["cost"], 12.0)
+        self.assertEqual(self.noca.calls[-1][-1], "5")
+
+    def test_unknown_model_shows_no_cost(self):
+        self.noca.events = [self.event(1), self.event(2, "mystery")]
+        view = server.Activity().get("j")
+        self.assertIsNone(view["cost"])
+        self.assertEqual(view["tokens_in"], 2_000_000)
+
+    def test_tool_lines(self):
+        self.assertEqual(server.describe_tool("terminal", {"command": "run", "shell_command": "uname -a"}),
+                         "Terminal: uname -a")
+        self.assertEqual(server.describe_tool("computer", {"action": "left_click", "x": 4, "root_id": None}),
+                         "Desktop: left click (x 4)")
+        failed = {"kind": "audit", "data": {"event": "tool_finished", "result": {"error": "no window"}}}
+        self.assertEqual(server.describe_event(failed), "That did not work: no window")
+
+    def test_only_real_questions_say_noca_asked(self):
+        for kind, text in {"input": "Asked for your input", "pause": "Pause requested"}.items():
+            self.assertEqual(server.describe_event({"kind": "request_queued", "data": {"kind": kind}}), text)
+        self.assertEqual(server.describe_event({"kind": "request_queued", "data": {"kind": "steer"}}),
+                         "Received your message")
+
+
+class ReplyLimitTests(unittest.TestCase):
+    TEXT = ('[models.default]\nmodel = "a"\nprofile_model = "anthropic:claude-opus-5-5"\n\n'
+            '[models.planner]\nmodel = "b"\nprofile_model = "openai:x"\n')
+
+    def test_only_claude_roles_change_and_only_once(self):
+        new = reply_limit.add_limit(self.TEXT, 16000)
+        models = tomllib.loads(new)["models"]
+        self.assertEqual(models["default"]["max_output_tokens"], 16000)
+        self.assertNotIn("max_output_tokens", models["planner"])
+        self.assertEqual(reply_limit.add_limit(new, 9), new)
+
+
+class StartTests(unittest.TestCase):
+    def test_missing_key_is_explained(self):
+        with mock.patch.object(server, "port_open", return_value=False), \
+                mock.patch.object(server.setup, "get", lambda fresh=False: SETUP):
+            with self.assertRaisesRegex(server.AppError, "ANTHROPIC_API_KEY"):
+                server.start_all({})
+
+    def test_sandbox_choice_prefers_ready_and_linked(self):
+        boxes = [{"id": "a", "state": "ready"}, {"id": "b", "state": "missing", "linked_vm": "v"},
+                 {"id": "c", "state": "ready", "linked_vm": "w"}]
+        with mock.patch.dict(server.CONFIG, clear=True):
+            self.assertEqual(server.pick_sandbox(boxes)["id"], "c")
+            self.assertIsNone(server.pick_sandbox([]))
+        with mock.patch.dict(server.CONFIG, {"sandbox": "a"}, clear=True):
+            self.assertEqual(server.pick_sandbox(boxes)["id"], "a")
+
+
+class HttpTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.web = server.Server(("127.0.0.1", 0), server.Handler)
+        self.port = self.web.server_address[1]
+        self.host = f"localhost:{self.port}"
+        for name, value in {"HOSTS": {self.host}, "ORIGINS": {f"http://{self.host}"}}.items():
+            patch = mock.patch.object(server, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        threading.Thread(target=self.web.serve_forever, daemon=True).start()
+        self.addCleanup(self.web.server_close)
+        self.addCleanup(self.web.shutdown)
+
+    def ask(self, method, path, body=None, **headers):
+        link = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        sent = {"Host": self.host, "X-App-Token": server.TOKEN, "Origin": f"http://{self.host}"}
+        sent.update({k.replace("_", "-"): v for k, v in headers.items()})
+        link.request(method, path, body, {k: v for k, v in sent.items() if v is not None})
+        reply = link.getresponse()
+        data = reply.read()
+        link.close()
+        return reply, data
+
+    def test_only_this_page_may_use_the_api(self):
+        self.assertEqual(self.ask("GET", "/api/tasks")[0].status, 200)
+        for bad in ({"X_App_Token": "wrong"}, {"X_App_Token": None}, {"Host": "evil.example"},
+                    {"Origin": "https://evil.example"}):
+            self.assertEqual(self.ask("GET", "/api/tasks", **bad)[0].status, 403, bad)
+            self.assertEqual(self.ask("POST", "/api/run", b"{}", **bad)[0].status, 403, bad)
+        self.assertEqual(self.ask("POST", "/api/run", b"{}", Origin=None)[0].status, 403)
+
+    def test_page_and_logo_load_with_a_strict_policy(self):
+        reply, data = self.ask("GET", "/", X_App_Token=None, Origin=None)
+        self.assertEqual(reply.status, 200)
+        self.assertIn("default-src 'none'", reply.getheader("Content-Security-Policy"))
+        self.assertNotIn(b"__TOKEN__", data)
+        self.assertEqual(self.ask("GET", "/assets/space-ocean-black.png", X_App_Token=None)[0].status, 200)
+
+    def test_other_files_are_not_served(self):
+        for path in ("/config.json", "/assets/../server.py", "/server.py", "/api/shot/a/..%2f..%2fx.png",
+                     "/api/shot/a/x.txt", "/api/task/-x"):
+            self.assertEqual(self.ask("GET", path)[0].status, 404, path)
+
+    def test_bad_requests(self):
+        self.assertEqual(self.ask("POST", "/api/run", b"[]")[0].status, 400)
+        self.assertEqual(self.ask("POST", "/api/run", b"x" * (server.MAX_BODY + 1))[0].status, 413)
+        reply, data = self.ask("POST", "/api/control", json.dumps({"id": "--all", "action": "stop"}))
+        self.assertEqual(reply.status, 400)
+        self.assertIn("job name", json.loads(data)["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()
