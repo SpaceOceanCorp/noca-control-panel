@@ -14,6 +14,8 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import hands  # noqa: E402
+import local_models  # noqa: E402
+import local_settings  # noqa: E402
 import quick_approve  # noqa: E402
 import reply_limit  # noqa: E402
 import server  # noqa: E402
@@ -54,9 +56,12 @@ class FakeNoca:
 class Base(unittest.TestCase):
     def setUp(self):
         self.noca, self.marks = FakeNoca(), []
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
         for name, value in {"noca": self.noca.run, "noca_json": self.noca.json, "sandbox": lambda: "box",
                             "set_reply_limit": lambda: None, "queue": server.Queue(), "watch": server.Watch(),
-                            "activity": server.Activity(), "quick_approve": self.quick}.items():
+                            "activity": server.Activity(), "quick_approve": self.quick,
+                            "offline": server.Offline(Path(self.folder.name) / "offline.json")}.items():
             patch = mock.patch.object(server, name, value)
             patch.start()
             self.addCleanup(patch.stop)
@@ -409,6 +414,112 @@ class ShutdownTests(Base):
         with mock.patch.object(server.setup, "get", lambda fresh=False: SETUP), \
                 mock.patch.object(server, "noca", broken), mock.patch.object(server, "port_open", lambda *a: False):
             self.assertEqual(server.shut_down(), ["the desktop"])
+
+
+MODEL = {"id": "llama3.1:8b", "from": "Ollama", "address": "http://127.0.0.1:11434", "tools": True, "vision": False}
+
+
+class OfflineTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.routes = [{"alias": a, "provider": "anthropic", "model": "claude-opus-5-5"} for a in server.ALIASES]
+        self.providers = [{"name": "anthropic", "key_label": "SOME_KEY"}]
+
+        def ask(*args, timeout=45):
+            return {"route": {"routes": self.routes}, "provider": {"providers": self.providers}}.get(args[1]) \
+                if args[0] == "router" else self.noca.json(*args)
+        for owner, name, value in ((server, "noca_json", ask), (server.offline, "tune", lambda mode: self.marks.append(mode)),
+                                   (server.offline, "find", lambda address=None: [MODEL, {**MODEL, "id": "g", "tools": False}]),
+                                   (local_models, "prepare", lambda m: "noca-" + m["id"]), (server.offline, "bridge", mock.Mock(target=None)),
+                                   (server, "port_open", lambda *a: False)):
+            patch = mock.patch.object(owner, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_switches_there_and_back(self):
+        server.offline.switch_on(MODEL["id"], MODEL["address"])
+        self.assertTrue(server.offline.on)
+        self.assertEqual([c[:4] for c in self.noca.calls],
+                         [("router", "provider", "create", "--name")] + [("router", "route", "update", a) for a in server.ALIASES])
+        self.assertIn("noca-llama3.1:8b", self.noca.calls[-1])
+        self.assertTrue(server.Offline(server.offline.path).on)
+        self.noca.calls.clear()
+        self.routes = [{**r, "provider": server.LOCAL_PROVIDER, "model": "x"} for r in self.routes]
+        server.offline.switch_on(MODEL["id"], MODEL["address"])  # a second switch must not forget the online model
+        server.offline.switch_off()
+        self.assertEqual(self.noca.calls[-1], ("router", "route", "update", server.ALIASES[1], "--provider", "anthropic",
+                                               "--model", "claude-opus-5-5"))
+        self.assertEqual((server.offline.on, self.marks), (False, ["local", "local", "cloud"]))
+
+    def test_refuses_unusable_model_and_busy_desktop(self):
+        for name in ("g", "gone"):
+            with self.assertRaises(server.AppError):
+                server.offline.switch_on(name, MODEL["address"])
+        self.noca.tasks["a"] = {"task_id": "a", "state": "running"}
+        with self.assertRaises(server.AppError):
+            server.post_offline({"on": True, "model": MODEL["id"], "address": MODEL["address"]})
+        self.assertEqual(self.noca.calls, [])
+
+    def test_unused_keys_get_a_placeholder(self):
+        self.assertEqual(server.offline.missing_keys(), {"SOME_KEY": "not-used-offline"})
+
+
+class LocalModelTests(unittest.TestCase):
+    def test_only_addresses_on_this_computer(self):
+        for good in ("http://localhost:1234", "http://127.0.0.1:8080/v1/", " http://[::1]:9 "):
+            self.assertTrue(local_models.clean_address(good).startswith("http://"))
+        for bad in ("http://example.com", "https://localhost.evil.com", "http://localhost@evil.com", "http://localhost:1/x",
+                    "file:///etc/passwd", "http://192.168.1.5:1234", ""):
+            with self.assertRaises(local_models.LocalError):
+                local_models.clean_address(bad)
+
+    def test_bridge_changes_the_model_and_hides_pictures(self):
+        seen = []
+
+        def call(address, path, body=None, timeout=4):
+            seen.append((address, path, body))
+            return 200, b'{"ok":1}'
+        bridge = local_models.Bridge(0)
+        with mock.patch.object(local_models, "call", call):
+            bridge.start("http://127.0.0.1:1", "small", False)
+            self.addCleanup(bridge.stop)
+            port = bridge.server.server_address[1]
+            body = {"model": "x", "messages": [{"role": "user", "content": [
+                {"type": "text", "text": "hi"}, {"type": "image_url", "image_url": {"url": "data:"}}]}]}
+            answers = []
+            for path, headers in (("/v1/chat/completions", {}), ("/v1/models", {}), ("/v1/chat/completions", {"Origin": "http://evil"})):
+                web = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                web.request("POST", path, json.dumps(body), headers)
+                answers.append(web.getresponse().status)
+                web.close()
+        self.assertEqual(answers, [200, 404, 404])
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0][2]["model"], "small")
+        self.assertNotIn("image_url", json.dumps(seen[0][2]))
+
+    def test_reads_ollama_and_other_programs(self):
+        ollama = {"/api/tags": {"models": [{"name": "a", "size": 5}, {"name": "embed"}, {"name": "noca-a"}]}}
+        caps = {"a": ["completion", "tools"], "embed": ["embedding"]}
+
+        def read(address, path, body=None, timeout=4):
+            if address == "o" and path == "/api/show":
+                return {"capabilities": caps[body["model"]]}
+            table = ollama if address == "o" else {"/v1/models": {"data": [{"id": "z"}]}}
+            if path not in table:
+                raise local_models.LocalError("no")
+            return table[path]
+        with mock.patch.object(local_models, "read", read):
+            self.assertEqual(local_models.describe("o"), [{"id": "a", "size": 5, "tools": True, "vision": False}])
+            self.assertEqual(local_models.describe("p"), [{"id": "z", "size": None, "tools": None, "vision": None}])
+
+    def test_sandbox_settings_come_out_as_they_went_in(self):
+        text = '[models.default]\nmodel = "a"\n\n[models.planner]\nmodel = "b"\n\n[limits]\nrequest_timeout_seconds = 180\n'
+        local = local_settings.tune(text, "local", 12288, 2000)
+        models = tomllib.loads(local)["models"]
+        self.assertEqual(models["planner"]["context_window"], 12288)
+        self.assertIs(models["default"]["repair_json_arguments"], True)
+        self.assertEqual(local_settings.tune(local, "cloud", 0, 0), text)
+        self.assertEqual(local_settings.tune(text, "cloud", 0, 0), text)
 
 
 class DeleteTests(Base):

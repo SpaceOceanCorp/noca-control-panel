@@ -25,6 +25,8 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
+import local_models
+
 HERE = Path(__file__).resolve().parent
 TASK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 SHOT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.png")
@@ -66,8 +68,10 @@ REPLY_LIMIT = int(CONFIG.get("reply_limit", 16000))
 TOKEN = secrets.token_urlsafe(32)
 HOSTS = {f"localhost:{PORT}", f"127.0.0.1:{PORT}"}
 ORIGINS = {f"http://{h}" for h in HOSTS}
-DELETED_FILE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") \
-    / "noca-control-panel" / "deleted.json"
+STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") \
+    / "noca-control-panel"
+DELETED_FILE, OFFLINE_FILE = STATE / "deleted.json", STATE / "offline.json"
+LOCAL_PORT = int(CONFIG.get("local_port", 8792))
 
 
 # ---------------------------------------------------------------- NOCA itself
@@ -210,7 +214,9 @@ def health(fresh=False):
     except AppError as error:
         value["problem"] = str(error)
     value["router"] = port_open("127.0.0.1", ROUTER_PORT)
-    value["ready"] = all(value[k] for k in ("gateway", "sandbox", "desktop", "router"))
+    value["offline"] = offline.view()
+    value["ready"] = all(value[k] for k in ("gateway", "sandbox", "desktop", "router")) and \
+        (not offline.on or value["offline"]["running"])
     return value
 
 
@@ -272,6 +278,9 @@ def start_all(keys):
             if not re.fullmatch(r"[\x21-\x7e]{8,400}", key):
                 raise AppError("That does not look like an API key.")
             check_key(needed[label], key)
+        if offline.on:
+            with offline.lock:
+                offline.connect()
         if not gateway.get(fresh=True):
             noca("gateway", "start", timeout=150)
         if not desktop_open(info):
@@ -279,7 +288,10 @@ def start_all(keys):
         if keys or not running:
             if running:
                 noca("router", "stop")
-            noca("router", "start", env={**os.environ, **keys})
+            unused = offline.missing_keys() if offline.on else {}
+            noca("router", "start", env={**os.environ, **unused, **keys})
+            if offline.on:
+                offline.save(keyless=bool(unused))
         for _ in range(20):
             if port_open("127.0.0.1", ROUTER_PORT):
                 break
@@ -331,6 +343,157 @@ def quick_approve(task_id, on):
     except AppError:
         return False
     return done.returncode == 0 and done.stdout.strip() == (b"on" if on else b"off")
+
+
+# --------------------------------------------------------------- Offline mode
+
+ALIASES = ("noca/planning", "noca/general")
+LOCAL_PROVIDER = "panel-local"
+
+
+class Offline:
+    """Points NOCA at a model on this computer, and back at the model it used before."""
+
+    def __init__(self, path=OFFLINE_FILE):
+        self.path, self.lock = path, threading.RLock()
+        self.bridge, self.ollama = local_models.Bridge(LOCAL_PORT), local_models.Ollama()
+        try:
+            self.saved = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self.saved = {}
+
+    def save(self, **change):
+        self.saved.update(change)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps(self.saved), encoding="utf-8")
+
+    @property
+    def on(self):
+        return self.saved.get("on") is True
+
+    def view(self):
+        model = self.saved.get("model") or {}
+        return {"on": self.on, "model": model.get("id"), "sees": model.get("vision"),
+                "address": self.saved.get("address", ""), "running": self.bridge.server is not None}
+
+    def find(self, address=None):
+        if address is not None:
+            self.save(address=local_models.clean_address(address) if address.strip() else "")
+        found = local_models.find(self.saved.get("address", ""))
+        if not any(m["from"] == "Ollama" for m in found) and local_models.ollama_program():
+            self.ollama.start()
+            for _ in range(10):
+                time.sleep(1)
+                more = [m for m in local_models.find() if m["from"] == "Ollama"]
+                if more:
+                    return found + more
+        return found
+
+    def connect(self):
+        """Make the saved model answer. Used when switching and again each time the app opens."""
+        model = self.saved["model"]
+        if not any(m["id"] == model["id"] and m["address"] == model["address"] for m in self.find()):
+            raise AppError(f"{model['id']} was not found. Open the program that runs it, then press Start.")
+        name = local_models.prepare(model)
+        self.bridge.start(model["address"], name, model["vision"] is not False)
+        return name
+
+    def tune(self, mode):
+        code = (HERE / "reply_limit.py").read_text(encoding="utf-8").split("\nif __name__")[0]
+        code += "\n" + (HERE / "local_settings.py").read_text(encoding="utf-8")
+        done = in_container("python3", "-", mode, str(local_models.WINDOW), "2000", stdin=code.encode())
+        if done.returncode:
+            raise AppError("Could not change NOCA's model settings.")
+
+    def switch_on(self, model_id, address):
+        with self.lock:
+            model = next((m for m in self.find() if m["id"] == model_id and m["address"] == address), None)
+            if not model:
+                raise AppError("That model is no longer available. Press Find my models again.")
+            if model["tools"] is False:
+                raise AppError("That model can't use tools, so NOCA can't work with it.")
+            routes = {r["alias"]: r for r in noca_json("router", "route", "list").get("routes") or []}
+            before = {a: {"provider": routes[a]["provider"], "model": routes[a]["model"]}
+                      for a in ALIASES if a in routes and routes[a]["provider"] != LOCAL_PROVIDER}
+            self.save(model=model, **({"before": before} if before else {}))
+            name = self.connect()
+            known = {p.get("name") for p in noca_json("router", "provider", "list").get("providers") or []}
+            if LOCAL_PROVIDER not in known:
+                noca("router", "provider", "create", "--name", LOCAL_PROVIDER, "--type", "local",
+                     "--base-url", f"http://127.0.0.1:{LOCAL_PORT}")
+            for alias in ALIASES:
+                if alias in routes:
+                    noca("router", "route", "update", alias, "--provider", LOCAL_PROVIDER, "--model", name,
+                         "--timeout", "600")
+                else:
+                    noca("router", "route", "add", "--alias", alias, "--provider", LOCAL_PROVIDER, "--model", name,
+                         "--timeout", "600")
+            self.save(on=True)
+            self.tune("local")
+
+    def switch_off(self):
+        with self.lock:
+            before = self.saved.get("before") or {}
+            if len(before) < len(ALIASES):
+                raise AppError("NOCA had no online model before. Set one up with NOCA's router commands first.")
+            for alias, old in before.items():
+                noca("router", "route", "update", alias, "--provider", old["provider"], "--model", old["model"])
+            self.tune("cloud")
+            self.save(on=False)
+            self.stop()
+            if self.saved.get("keyless"):  # the router was started without the online key
+                if port_open("127.0.0.1", ROUTER_PORT):
+                    noca("router", "stop")
+                self.save(keyless=False)
+
+    def stop(self):
+        if self.bridge.target and self.saved.get("model"):
+            local_models.unload(self.bridge.target[0], self.bridge.target[1])
+        self.bridge.stop()
+        self.ollama.stop()
+
+    def missing_keys(self):
+        """The router wants every provider's key to be set, even one that offline mode never uses."""
+        names = [p.get("key_label") for p in noca_json("router", "provider", "list").get("providers") or []]
+        return {name: "not-used-offline" for name in names if name and not os.environ.get(name)}
+
+
+offline = Offline()
+
+
+def reconnect():
+    """After the app is reopened, make the chosen model on this computer answer again."""
+    try:
+        with offline.lock:
+            offline.connect()
+    except (AppError, local_models.LocalError) as error:
+        print(f"Offline mode: {error}", flush=True)
+
+
+def post_models(body):
+    address = body.get("address")
+    if address is not None and (not isinstance(address, str) or len(address) > 200):
+        raise AppError("That address is not valid.")
+    return {"models": offline.find(address)}
+
+
+def post_offline(body):
+    if busy_job():
+        raise AppError("Stop or finish the current job before you change models.")
+    if body.get("on") is True:
+        if not isinstance(body.get("model"), str) or not isinstance(body.get("address"), str):
+            raise AppError("Choose a model first.")
+        offline.switch_on(body["model"], body["address"])
+        if not port_open("127.0.0.1", ROUTER_PORT):
+            return start_all({})
+        noca("router", "probe", sandbox())
+    else:
+        offline.switch_off()
+        if port_open("127.0.0.1", ROUTER_PORT):
+            noca("router", "probe", sandbox())
+            setup.get(fresh=True)
+            set_reply_limit()
+    return health(fresh=True)
 
 
 # ----------------------------------------------------------- The live desktop
@@ -1080,6 +1243,7 @@ def shut_down():
         work.start()
     for work in works:
         work.join()
+    offline.stop()
     return left
 
 
@@ -1101,7 +1265,7 @@ def post_delete(body):
 
 POSTS = {"/api/delete": post_delete, "/api/start": post_start, "/api/stop-router": post_stop_router, "/api/run": post_run,
          "/api/answer": post_answer, "/api/control": post_control,
-         "/api/desk": post_desk, "/api/shutdown": post_shutdown}
+         "/api/desk": post_desk, "/api/models": post_models, "/api/offline": post_offline, "/api/shutdown": post_shutdown}
 GETS = {"/api/health": health, "/api/tasks": task_list}
 JOB_GETS = {"task": task_view, "activity": activity.get, "shots": screenshots}
 
@@ -1142,7 +1306,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def guarded(self, work):
         try:
             self.reply(200, work())
-        except AppError as error:
+        except (AppError, local_models.LocalError) as error:
             self.reply(400, {"error": str(error)})
         except Exception as error:  # keep the page alive and avoid leaking details
             print("error:", type(error).__name__, flush=True)
@@ -1224,6 +1388,8 @@ def main():
         return
     threading.Thread(target=queue.run, daemon=True).start()
     threading.Thread(target=watch.run, daemon=True).start()
+    if offline.on:
+        threading.Thread(target=reconnect, daemon=True).start()
     print(f"NOCA Control Panel is running at http://localhost:{PORT}/\n"
           "Keep this window open. To stop everything, press Shut down on the page.", flush=True)
     if show:

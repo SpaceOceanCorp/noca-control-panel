@@ -32,15 +32,19 @@ def main(path, limit):
     new = add_limit(old, limit)
     if new == old:
         return "already set"
+    save(path, new)
+    return "set"
+
+
+def save(path, text):
     info = os.stat(path)
     fd, temporary = tempfile.mkstemp(dir=os.path.dirname(path))
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(new)
+        handle.write(text)
     os.chmod(temporary, info.st_mode & 0o777)
     if os.geteuid() == 0:
         os.chown(temporary, info.st_uid, info.st_gid)
     os.replace(temporary, path)
-    return "set"
 
 
 if __name__ == "__main__":

@@ -54,9 +54,13 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border:1px 
 #runForm{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px}
 #query{flex:1;min-height:70px}
 #runBtn{flex:1}
+#options{display:grid;gap:10px}
+#options[hidden]{display:none}
 .request{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;color:var(--soft)}
 .head{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .head h2{margin-right:auto}
+.offline{display:grid;gap:8px;border-top:1px solid var(--line);padding-top:12px}
+.offline .correct select{flex:1;min-width:0}
 #liveBox,#deskSlot{display:flex;min-height:0}
 #liveBox[hidden]{display:none}
 #desk{display:flex;flex-direction:column;gap:8px;flex:1;min-width:0;min-height:0}
@@ -74,7 +78,6 @@ ol.steps div{overflow-wrap:anywhere}
 .activity{margin:0;padding:0;list-style:none;display:grid;align-content:start;gap:5px;font-size:14px}
 .activity li{display:grid;grid-template-columns:92px minmax(0,1fr);gap:10px;overflow-wrap:anywhere}
 .activity time{color:var(--soft);font-variant-numeric:tabular-nums}
-.tell{display:grid;gap:6px;border:1px solid var(--accent);border-radius:9px;padding:10px 12px}
 .correct{display:flex;gap:8px}.correct button{flex:none}
 ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 20px}
 #keyForm{display:grid;gap:10px}
@@ -90,6 +93,7 @@ ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 
 .pick label{display:flex;align-items:center;align-self:stretch;cursor:pointer}
 .pick input{width:18px;height:18px;margin:0;accent-color:var(--accent)}
 /* Phones and very small windows cannot hold three columns, so there the page scrolls as usual. */
+@media (min-width:1100px) and (max-height:760px){#runForm,#options{gap:6px}#query{min-height:44px}#runHelp{display:none}}
 @media (max-width:1099px),(max-height:639px){
   body{height:auto;overflow:visible}
   main{grid-template-columns:minmax(0,1fr);grid-template-rows:none}
@@ -114,18 +118,25 @@ ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 
 <main>
   <section id="compose" class="card">
     <form id="runForm">
-      <label for="query">What should NOCA do?</label>
+      <div class="tabs" id="aim" role="group" aria-label="Who this is for" hidden>
+        <button type="button" data-aim="this">This job</button>
+        <button type="button" data-aim="new">New job</button>
+      </div>
+      <label for="query" id="queryTitle">What should NOCA do?</label>
       <textarea id="query" maxlength="20000"></textarea>
+      <p id="said" class="soft" role="status" hidden></p>
+      <div id="options">
       <select id="example" aria-label="Fill in an example or saved request"></select>
       <label class="check"><input type="checkbox" id="auto"><span><strong>Auto-approve browser and desktop actions</strong></span></label>
       <label class="check indent" id="autoAllRow" hidden><input type="checkbox" id="autoAll"><span>Auto-approve terminal commands too</span></label>
       <label class="limit"><span>Pause the job at about $</span><input type="number" id="limit" min="0.05" max="1000" step="0.05" placeholder="No limit"></label>
+      </div>
       <div class="row">
         <button class="main" id="runBtn">Run</button>
         <button type="button" id="save">Save request</button>
       </div>
       <p class="soft" id="runHelp"></p>
-      <p class="soft warn"><strong>Don't type passwords, codes, card numbers or private information.</strong> What you type and NOCA's screenshots go to your model provider, and copies are kept. <button type="button" class="link" id="where">Where it goes</button></p>
+      <p class="soft warn"><strong>Don't type passwords, codes, card numbers or private information.</strong> <span id="sendsTo">What you type and NOCA's screenshots go to your model provider, and copies are kept.</span> <button type="button" class="link" id="where">Where it goes</button></p>
     </form>
   </section>
 
@@ -137,7 +148,7 @@ ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 
         <li>For websites, say "in the browser" and give the full address.</li>
         <li>Ask for one thing at a time, and set a boundary such as "Check the first five pages only."</li>
         <li>Ask for proof, such as the page address for each problem it finds. NOCA can misread a page.</li>
-        <li>To guide a job, type in <strong>Tell NOCA something new</strong> at the top of the job. When it has finished, use the same box for a follow-up.</li>
+        <li>To guide a job, open it and type in the box on the left. When it has finished, use the same box for a follow-up. Choose <strong>New job</strong> above the box to start something else.</li>
         <li>Press Ctrl+Enter to run a job.</li>
       </ul></div>
       <div><h3>Time and cost</h3><ul>
@@ -148,7 +159,7 @@ ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 
         <li>These are our own tests at December 2026 prices.</li>
       </ul></div>
       <div><h3>Where your information goes</h3><ul>
-        <li><strong>Your model provider</strong> (such as Anthropic) gets your requests, corrections and answers, plus NOCA's screenshots and results. It may keep copies under its own rules.</li>
+        <li><strong>Your model provider</strong> (such as Anthropic), unless offline mode is on, gets your requests, corrections and answers, plus NOCA's screenshots and results. It may keep copies under its own rules.</li>
         <li><strong>Websites</strong> get anything NOCA types into them.</li>
         <li><strong>NOCA's sandbox on this computer</strong> keeps a text record of every job. Deleting a job here removes its screenshots, not that record.</li>
         <li><strong>This app's browser storage</strong> keeps requests you save, and <strong>your downloads folder</strong> keeps reports you save.</li>
@@ -158,6 +169,9 @@ ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 
         <li>NOCA works on its own separate desktop, not this PC.</li>
         <li>Jobs run one at a time, so extra ones wait in the queue.</li>
         <li>Auto-approve and the cost limit only work while this app is open.</li>
+        <li><strong>Desktop</strong> shows NOCA's screen live. Click and type on it yourself at any time. Press <strong>Pause</strong> first if a job is using it.</li>
+        <li><strong>Shut down</strong> stops the job, closes NOCA's browser properly and forgets the key.</li>
+        <li><strong>Offline mode</strong> in Settings uses an AI model you have already downloaded.</li>
       </ul></div>
       <div><h3>More</h3><ul>
         <li><a href="https://github.com/SpaceOceanCorp/noca-control-panel/blob/main/docs/how-to.md" target="_blank" rel="noopener">How to use this, with example requests</a></li>
@@ -194,6 +208,20 @@ ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 
           <button type="button" id="routerStop" hidden>Disconnect the key</button>
         </div>
       </form>
+      <section aria-labelledby="offTitle" class="offline">
+        <h3 id="offTitle">Offline mode</h3>
+        <p id="offNow" class="soft"></p>
+        <div class="row"><button type="button" id="offFind">Find models on this computer</button><button type="button" id="offBack" hidden>Go back to the online model</button></div>
+        <div id="offPick" hidden>
+          <label for="offModel">Model</label>
+          <div class="correct"><select id="offModel"></select><button type="button" class="main" id="offUse">Use this model</button></div>
+          <p id="offAbout" class="soft" role="status"></p>
+        </div>
+        <details><summary>My models are in another program</summary>
+          <p class="soft">Open that program, turn on its local server, then paste its address. Ollama, LM Studio and llama.cpp are usually found without this.</p>
+          <div class="correct"><input id="offAddress" type="text" placeholder="http://localhost:1234" aria-label="Address of your model program" autocomplete="off" spellcheck="false"><button type="button" id="offLink">Link</button></div>
+        </details>
+      </section>
       <label class="check"><input type="checkbox" id="notify"><span>Notify me when a job finishes or needs me</span></label>
     </div>
   </section>
@@ -216,11 +244,6 @@ ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 
       </div>
     </div>
     <p id="jobQuery" class="request"></p>
-    <form id="correctForm" class="tell">
-      <label for="correct" id="tellTitle">Tell NOCA something new</label>
-      <div class="correct"><input id="correct" type="text" maxlength="10000" autocomplete="off"><button class="main" id="correctBtn">Send</button></div>
-      <p id="said" class="soft" role="status" hidden></p>
-    </form>
     <p id="jobNote" class="note" hidden></p>
     <div id="questions"></div>
     <div class="tabs" id="tabs" role="group" aria-label="Job details">
@@ -269,7 +292,7 @@ const EXAMPLES = [
 ];
 let current = null, view = null, state = null, settingsOpen = false, busy = false, asked = '', shotUrl = null, misses = 0;
 const picked = new Set();
-let deskOpen = false, off = false, said = '', helpOpen = false, down = 0, tab = '';
+let deskOpen = false, off = false, said = '', aim = 'new', helpOpen = false, down = 0, tab = '';
 let jobs = null, shots = [], shotIndex = -1, shotShown = '', activity = null, keyNames = null;
 
 function el(tag, text, cls){ const n = document.createElement(tag); if (text != null) n.textContent = text; if (cls) n.className = cls; return n; }
@@ -300,15 +323,27 @@ async function act(button, label, work){
   button.textContent = old; button.disabled = false; busy = false; if (off) return; drawHealth(); drawJobs(); drawJob();
 }
 
+// One box: it starts a new job, guides the open one, or follows up on it.
+function drawBox(){
+  const here = !!view && aim === 'this', done = here && DONE.includes(view.state), queued = here && view.state === 'queued', guide = here && !done;
+  $('aim').hidden = !view; for (const b of $('aim').children) b.setAttribute('aria-pressed', String(b.dataset.aim === (here ? 'this' : 'new')));
+  $('queryTitle').textContent = done ? 'Ask a follow-up, or give NOCA more to do' : queued ? 'Add to this request before it starts' : guide ? 'Tell NOCA something new' : 'What should NOCA do?';
+  $('query').placeholder = done ? 'For example: Now check the Contact page too' : guide ? 'For example: Skip the blog and only check the About page' : '';
+  $('options').hidden = $('save').hidden = guide;
+  if (!busy) $('runBtn').textContent = done ? 'Run follow-up' : guide ? 'Send' : 'Run';
+  $('runBtn').disabled = busy || (!guide && !state?.ready);
+  $('said').textContent = !here ? '' : view.unsent ? 'Saved. NOCA is busy planning and will get your message in a moment.' : said; $('said').hidden = !$('said').textContent;
+  if (state) $('runHelp').textContent = guide ? (queued ? '' : 'NOCA changes its plan at its next step. It keeps what it has already done.') : state.ready ? (state.offline?.on ? 'Runs on this computer at no cost. Extra jobs wait in the queue.' : 'Uses your API credit. Extra jobs wait in the queue.') : 'Start NOCA to run a job.';
+}
 function drawHealth(){
   if (!state) return;
   const setup = !state.ready;
-  $('overall').textContent = state.ready ? 'Ready' : 'Not started';
+  $('overall').textContent = state.ready ? (state.offline?.on ? 'Ready, offline' : 'Ready') : 'Not started'; drawOffline();
   $('overall').className = 'pill ' + (state.ready ? 'good' : 'bad');
   down = state.ready ? 0 : down + 1;
   drawPanels();
   $('setupTitle').textContent = setup ? 'Start NOCA' : 'Settings';
-  $('routerStop').hidden = !state.router;
+  $('routerStop').hidden = !state.router || !!state.offline?.on;
   $('relay').hidden = state.desktop || !state.relay;
   $('noDesktop').hidden = state.desktop || state.relay || !state.vm;
   $('problem').textContent = state.problem || ''; $('problem').hidden = !state.problem;
@@ -317,8 +352,7 @@ function drawHealth(){
   if (!busy) $('startBtn').textContent = state.router ? (setup ? 'Start' : 'Replace key') : 'Start';
   $('parts').replaceChildren(...[['Gateway',state.gateway],['Agent',state.sandbox],['Desktop',state.desktop],['Model connection',state.router]]
     .map(([name, ok]) => el('li', name + ': ' + (ok ? 'on' : 'off'), 'pill ' + (ok ? 'good' : 'bad'))));
-  $('runBtn').disabled = busy || !state.ready;
-  $('runHelp').textContent = state.ready ? 'Uses your API credit. Extra jobs wait in the queue.' : 'Start NOCA to run a job.';
+  drawBox();
 }
 // The middle column shows one thing at a time: help, settings, the open job, or a hint.
 function drawPanels(){
@@ -347,6 +381,23 @@ function drawKeys(){
     input.type = 'password'; input.autocomplete = 'off'; input.spellcheck = false; input.id = 'key' + i; input.dataset.key = name; label.htmlFor = input.id;
     return [label, input];
   }));
+}
+let found = [];
+function drawOffline(){
+  const o = state.offline || {}; $('offBack').hidden = !o.on;
+  $('offNow').textContent = o.on ? `On. NOCA uses ${o.model} on this computer, so your requests and screenshots are not sent to a model provider. Websites NOCA opens still use the internet.`
+    : 'Off. Use an AI model you have already downloaded, so your requests and screenshots stay on this computer. Smaller models are slower and make more mistakes.';
+  $('sendsTo').textContent = o.on ? 'Offline mode is on, so no model provider gets this, but copies are kept on this computer.' : "What you type and NOCA's screenshots go to your model provider, and copies are kept.";
+}
+function drawFound(){
+  $('offPick').hidden = !found.length;
+  $('offModel').replaceChildren(...found.map((m, i) => { const o = el('option', `${m.id} (${m.from}${m.size ? ', ' + (m.size / 1e9).toFixed(1) + ' GB' : ''})${m.tools === false ? ', not usable' : ''}`); o.value = i; o.disabled = m.tools === false; return o; }));
+  const first = found.findIndex(m => m.tools !== false); $('offModel').value = first < 0 ? '' : String(first); $('offUse').disabled = first < 0; aboutFound();
+}
+function aboutFound(){
+  const m = found[$('offModel').value], no = found.filter(x => x.tools === false).map(x => x.id);
+  $('offAbout').textContent = [!m ? 'None of these can work with NOCA.' : m.vision === false ? "This model can't see pictures. It can try terminal jobs and reading web pages, but not clicking around the desktop." : m.vision ? 'This model can see pictures, so it can try desktop jobs too.' : '',
+    m && m.tools === null ? "This program doesn't say if the model can use tools. Try a small job first." : '', no.length ? `Not usable, because they can't use tools: ${no.join(', ')}.` : ''].filter(Boolean).join(' ');
 }
 async function loadHealth(){
   try { state = await api('/api/health'); misses = 0; drawHealth(); }
@@ -416,10 +467,12 @@ function drawSaved(){
   drawSave();
 }
 function drawSave(){ $('save').textContent = stored('saved', []).includes($('query').value.trim()) ? 'Remove saved' : 'Save request'; }
-function fill(text){ $('query').value = text; $('query').focus(); drawSave(); }
+function fill(text){ aim = 'new'; drawBox(); $('query').value = text; $('query').focus(); drawSave(); }
 
 async function openJob(id){
-  current = id; view = null; asked = ''; shots = []; shotIndex = -1; shotShown = ''; activity = null; tab = ''; deskOpen = helpOpen = settingsOpen = false; $('activity').replaceChildren(); $('correct').value = ''; said = '';
+  // Half-typed words never move to another job: a new request stays a new request.
+  const draft = $('query').value.trim(); if (draft && aim === 'this' && id !== current) $('query').value = ''; if (!draft) aim = 'this';
+  current = id; view = null; asked = ''; shots = []; shotIndex = -1; shotShown = ''; activity = null; tab = ''; deskOpen = helpOpen = settingsOpen = false; $('activity').replaceChildren(); said = ''; drawBox();
   for (const b of $('jobs').querySelectorAll('button')) b.setAttribute('aria-current', String(b.dataset.job === id));
   await loadJob();
 }
@@ -490,11 +543,7 @@ function drawJob(){
   for (const b of $('controls').children){ b.hidden = !show[b.dataset.act]; b.disabled = busy; }
   $('controls').hidden = done;
   $('after').hidden = !done; $('copy').hidden = !view.answer;
-  $('tellTitle').textContent = done ? 'Ask a follow-up, or give NOCA more to do' : s === 'queued' ? 'Add to this request before it starts' : 'Tell NOCA something new';
-  $('correct').placeholder = done ? 'For example: Now check the Contact page too' : 'For example: Skip the blog and only check the About page';
-  if (!busy) $('correctBtn').textContent = done ? 'Run follow-up' : 'Send';
-  $('correctBtn').disabled = busy || (done && !state?.ready);
-  $('said').textContent = view.unsent ? 'Saved. NOCA is busy planning and will get your message in a moment.' : said; $('said').hidden = !$('said').textContent;
+  drawBox();
   $('jobNote').textContent = view.note; $('jobNote').hidden = !view.note;
   $('jobAutoRow').hidden = done || view.auto === 'all' || s === 'queued'; $('jobAuto').disabled = busy;
   if (!busy) $('jobAuto').checked = view.auto === 'some';
@@ -580,10 +629,20 @@ $('notify').onchange = async () => {
   if (on && (!('Notification' in window) || await Notification.requestPermission() !== 'granted')){ on = false; fail('Notifications are blocked for this page in your browser.'); }
   $('notify').checked = on; store('notify', on);
 };
-$('runForm').onsubmit = e => { e.preventDefault(); act($('runBtn'), 'Adding job…', async () => {
-  const r = await api('/api/run', {query: $('query').value, ...runOptions()});
-  $('query').value = ''; drawSave(); $('autoAll').checked = false; await openJob(r.id); loadJobs();
-}); };
+$('aim').onclick = e => { const b = e.target.closest('button'); if (b){ aim = b.dataset.aim; drawBox(); $('query').focus(); } };
+$('runForm').onsubmit = e => {
+  e.preventDefault(); const text = $('query').value.trim(), here = !!view && aim === 'this', done = here && DONE.includes(view.state);
+  if (!text) return fail(here ? 'Type what you want to tell NOCA first.' : 'Type what you want NOCA to do first.');
+  act($('runBtn'), here && !done ? 'Sending…' : 'Adding job…', async () => {
+    if (here && !done){
+      const was = view.state; view = await api('/api/control', {id: view.id, action:'correct', message: text});
+      said = was === 'queued' ? 'Added to the request.' : was === 'paused' ? 'Sent. NOCA will use it when you press Resume.' : 'Sent. NOCA will change its plan at the next step.';
+      $('query').value = ''; return;
+    }
+    const r = await api('/api/run', {query: done ? followUp(text) : text, ...runOptions()});
+    $('query').value = ''; drawSave(); $('autoAll').checked = false; await openJob(r.id); loadJobs();
+  });
+};
 $('controls').onclick = e => { const b = e.target.closest('button'); if (!b) return;
   act(b, 'One moment…', async () => { view = await api('/api/control', {id: view.id, action: b.dataset.act}); loadJobs(); }); };
 // A finished job can't be reopened, so a follow-up is a new job that carries the earlier request and answer along.
@@ -628,6 +687,13 @@ $('live').onkeydown = e => {
 };
 $('live').onpaste = e => { e.preventDefault(); const text = e.clipboardData.getData('text/plain').slice(0, 4000); if (text){ sendTyped(); desk({do:'type', text}); } };
 setInterval(() => { if (state?.desktop && deskShown() && !deskBusy) desk({do:'look'}); }, 700);
+async function findModels(address){ const r = await api('/api/models', address === undefined ? {} : {address}); found = r.models; drawFound();
+  if (!found.length) throw new Error('No models were found. Open the program that runs them, such as Ollama or LM Studio, then try again.'); }
+$('offFind').onclick = () => act($('offFind'), 'Looking…', () => findModels());
+$('offLink').onclick = () => act($('offLink'), 'Linking…', () => findModels($('offAddress').value));
+$('offModel').onchange = aboutFound;
+$('offUse').onclick = () => { const m = found[$('offModel').value]; if (m) act($('offUse'), 'Switching…', async () => { state = await api('/api/offline', {on: true, model: m.id, address: m.address}); found = []; drawFound(); }); };
+$('offBack').onclick = () => act($('offBack'), 'Switching…', async () => { state = await api('/api/offline', {on: false}); });
 $('desktop').onclick = () => { deskOpen = !(deskOpen && !$('deskPanel').hidden); helpOpen = settingsOpen = false; drawPanels(); };
 $('deskClose').onclick = () => { deskOpen = false; drawPanels(); };
 $('shutdown').onclick = () => {
@@ -638,13 +704,6 @@ $('shutdown').onclick = () => {
     $('overall').textContent = 'Off'; $('overall').className = 'pill'; for (const b of document.querySelectorAll('header button')) b.hidden = true; window.close();
   });
 };
-$('correctForm').onsubmit = e => { e.preventDefault(); const text = $('correct').value.trim(), done = DONE.includes(view.state); if (!text) return fail('Type what you want to tell NOCA first.');
-  act($('correctBtn'), 'Sending…', async () => {
-    if (done){ const r = await api('/api/run', {query: followUp(text), ...runOptions()}); $('autoAll').checked = false; await openJob(r.id); loadJobs(); return; }
-    const was = view.state; view = await api('/api/control', {id: view.id, action:'correct', message: text}); $('correct').value = '';
-    said = was === 'queued' ? 'Added to the request.' : was === 'paused' ? 'Sent. NOCA will use it when you press Resume.' : 'Sent. NOCA will change its plan at the next step.';
-  }); };
-
 async function tick(){
   if (off) return;
   if (!document.hidden && !busy){

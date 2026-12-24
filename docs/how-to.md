@@ -25,14 +25,37 @@ Keep the terminal window open while you use the app. Opening `index.html` by its
 |---|---|
 | Let an action happen | Read what NOCA wants to do, then press **Allow** |
 | Refuse an action | Press **Don't allow** |
-| Change direction or add something | Type in **Tell NOCA something new**, at the top of the job, and press **Send**. It works while NOCA is working, waiting or paused |
+| Change direction or add something | Open the job, type in the box on the left and press **Send**. It works while NOCA is working, waiting or paused |
 | Ask a follow-up when it has finished | Type in the same box and press **Run follow-up**. This starts a new job that knows the earlier request and answer |
+| Start something separate | Choose **New job** above the box |
+| Use the screen yourself | Open **Live screen** in the job, or **Desktop** at the top, then click and type on the picture. Press **Pause** first if NOCA is using it |
 | Stop the questions | Tick **Auto-approve browser and desktop actions for this job** |
 | Take a break | Press **Pause**, then **Resume** |
 | End the job | Press **Stop job** |
 | Line up more work | Type another job and press **Run**. It waits in the queue |
 
 Jobs run one at a time because they share one desktop.
+
+## Sign in to a website yourself
+
+1. Press **Desktop** and open the website on the live screen.
+2. Sign in by typing on the screen. This goes straight to NOCA's desktop, not to the model.
+3. Run your job with auto-approve off.
+
+NOCA's screenshots show whatever is on the screen, so use an account with limited access, and check that the website allows automated use. We have not tested whether sign-ins last between jobs or restarts.
+
+## Work offline with your own model
+
+1. Open **Settings** and press **Find models on this computer**. The app looks for Ollama, LM Studio and llama.cpp.
+2. If your program is somewhere else, open **My models are in another program** and paste its address, such as `http://localhost:1234`.
+3. Choose a model and press **Use this model**. The top of the page says **Ready, offline**.
+4. Start with a small job, such as one terminal command.
+
+NOCA needs a model that can use tools. Models that can't are marked "not usable". A model that can't see pictures can only try terminal jobs and reading web pages. Smaller models make more mistakes, so check the answer. To switch back, press **Go back to the online model**.
+
+## Shut down
+
+Press **Shut down** at the top. It stops the current job, drops the queue, closes NOCA's browser properly and forgets the key. The next start takes about a minute.
 
 ## Choose how much it asks
 

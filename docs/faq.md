@@ -62,7 +62,7 @@ Everything a job uses, so choose what you type with care:
 
 | Where it goes | What it gets |
 |---|---|
-| Your model provider, such as Anthropic | Your requests, corrections and answers, NOCA's screenshots and the output of its commands. It may keep copies under its own rules |
+| Your model provider, such as Anthropic (not in offline mode) | Your requests, corrections and answers, NOCA's screenshots and the output of its commands. It may keep copies under its own rules |
 | Websites the job visits | Anything NOCA types into them |
 
 Copies also stay on your computer:
@@ -75,11 +75,13 @@ Copies also stay on your computer:
 
 ### Can I turn off sending information to the model provider?
 
-No. The model has to see your requests and the screenshots to decide what to do next. The only way to keep them on your own computer is to have NOCA use a model that runs there. We have not tested that. Smaller local models are likely to be slower and make more mistakes, and websites would still see what NOCA does on them.
+Yes, with offline mode. It uses an AI model you have already downloaded, so your requests and the screenshots stay on your computer. Smaller models make more mistakes, and websites still see what NOCA does on them. See [how to work offline](how-to.md#work-offline-with-your-own-model).
 
 ### Can I give it a password or other sensitive information?
 
 No. Do not type passwords, one-time codes, API keys, card numbers or private information into a request, a correction or an answer. It would go to your model provider, and copies would be kept in the places listed above. Your model key belongs only in **Settings**.
+
+To use a website that needs a sign-in, [sign in yourself on the live screen](how-to.md#sign-in-to-a-website-yourself).
 
 ### Will it ask before doing things?
 
@@ -100,7 +102,15 @@ No. It only accepts connections from your own computer.
 
 ### Auto-approve is slow, or stopped
 
-The app checks every few seconds and must stay open. If it is closed, the job waits for you. After reopening, open the job and tick auto-approve again.
+The app must stay open. If it is closed, the job waits for you. After reopening, open the job and tick auto-approve again.
+
+### Which models work offline?
+
+Any model that can use tools and runs in Ollama, LM Studio, llama.cpp or a program with an OpenAI-style address on this computer. We have only tried Llama 3.1 8B with Ollama. It connects and uses tools, and it planned two of three small test jobs. We have not run a complete job with it yet, so treat offline mode as experimental. Gemma 3 cannot use tools, so it does not work with NOCA. The app does not download models.
+
+### NOCA's browser says "Chromium didn't shut down correctly"
+
+NOCA's desktop was stopped while its browser was open. Close the message with its x. Pressing **Shut down** closes the browser properly, so the message should not come back.
 
 ### It says "Recovery required"
 
