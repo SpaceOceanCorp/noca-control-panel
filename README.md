@@ -2,7 +2,7 @@
 
 A local web page for running [NVIDIA NOCA](https://github.com/NVIDIA/NOCA), the computer-use agent, without typing commands.
 
-This is not an NVIDIA product and NVIDIA does not endorse it.
+**Made by [Space Ocean Corp](https://spaceoceancorp.com). This is not a NOCA or NVIDIA product.** It is an independent add-on that lets you use NVIDIA's NOCA software, which you install separately. NVIDIA does not make, endorse or support it.
 
 <img src="docs/screenshot.png" alt="NOCA Control Panel showing a finished job with its answer, steps, activity and estimated cost" width="800">
 
@@ -103,4 +103,4 @@ Tested for real only on Windows 11 with WSL2, Docker Desktop, a Multipass virtua
 
 ## License
 
-The code is under the [Apache License 2.0](LICENSE).
+The code is under the [Apache License 2.0](LICENSE). That license does not cover the Space Ocean name or logo, so replace them if you publish your own version. NOCA and NVIDIA are names of NVIDIA's, used here only to say what this works with.

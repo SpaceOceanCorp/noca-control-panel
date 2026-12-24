@@ -10,7 +10,7 @@ For step-by-step help and example requests, see [How to use NOCA Control Panel](
 
 ### What is NOCA Control Panel?
 
-A local web page for running NOCA without typing commands. It is not an NVIDIA product.
+A local web page for running NOCA without typing commands. Space Ocean Corp makes it. It is an independent add-on for NVIDIA's NOCA software, not a NOCA or NVIDIA product, and NVIDIA does not make, endorse or support it.
 
 ### Is it a chatbot?
 
