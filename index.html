@@ -49,7 +49,14 @@ section.part{margin-top:18px}
 section.part h3{font-size:15px;margin:0 0 8px}
 #screen{display:block;width:100%;border:1px solid var(--line);border-radius:8px}
 ul.parts{list-style:none;margin:0 0 14px;padding:0;display:flex;flex-wrap:wrap;gap:4px 20px}
-.brand img{display:block;height:36px;width:auto}
+select,input[type=number]{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--soft);border-radius:7px;padding:8px 10px;min-height:42px;max-width:100%}
+input[type=number]{width:100px}
+.indent{margin-left:27px}
+.limit{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-weight:400;margin:12px 0 0}
+details summary{cursor:pointer;font-weight:600}
+details{margin-bottom:8px}
+details ul{margin:10px 0 0;padding-left:22px;display:grid;gap:6px}
+.note{border-radius:8px;padding:10px 14px;background:var(--warnbg);color:var(--warn);margin:12px 0 0}
 .activity{max-height:300px;overflow:auto;margin:0;padding:0;list-style:none;display:grid;gap:6px;font-size:14.5px}
 .activity li{display:grid;grid-template-columns:96px minmax(0,1fr);gap:10px;overflow-wrap:anywhere}
 .activity time{color:var(--soft);font-variant-numeric:tabular-nums}
@@ -67,10 +74,6 @@ footer{max-width:1160px;margin:0 auto;padding:0 24px 28px}
 </head>
 <body>
 <header>
-  <picture class="brand">
-    <source media="(prefers-color-scheme:dark)" srcset="/assets/space-ocean-white.png">
-    <img src="/assets/space-ocean-black.png" alt="Space Ocean" width="113" height="36">
-  </picture>
   <h1>NOCA Control Panel</h1>
   <span id="overall" class="pill" role="status">Checking…</span>
   <button id="settings" class="push" type="button" aria-expanded="false" aria-controls="setup">Settings</button>
@@ -104,14 +107,32 @@ footer{max-width:1160px;margin:0 auto;padding:0 24px 28px}
       <form id="runForm">
         <label for="query">What should NOCA do?</label>
         <textarea id="query" maxlength="20000"></textarea>
-        <label class="check"><input type="checkbox" id="unattended"><span>Don't ask me to approve actions during this job</span></label>
+        <label class="check"><input type="checkbox" id="auto"><span><strong>Auto-approve browser and desktop actions</strong><br><span class="soft">NOCA still asks before it runs terminal commands.</span></span></label>
+        <label class="check indent" id="autoAllRow" hidden><input type="checkbox" id="autoAll"><span>Auto-approve terminal commands too</span></label>
+        <label class="limit"><span>Pause the job if its estimated cost reaches $</span><input type="number" id="limit" min="0.05" max="1000" step="0.05" placeholder="No limit"></label>
         <div class="row">
           <button class="main" id="runBtn">Run</button>
           <button type="button" id="save">Save this request</button>
-          <button type="button" id="example">Fill in a safe first job</button>
+          <select id="example" aria-label="Fill in an example request"><option value="">Fill in an example…</option></select>
         </div>
         <div id="saved" aria-label="Saved requests"></div>
         <p class="soft" id="runHelp"></p>
+        <details class="soft"><summary>How long it takes and what it costs</summary><ul>
+          <li>Small jobs: about 30 to 90 seconds, and about $0.08 to $0.51 with Claude Opus 5.5.</li>
+          <li>Website checks: many minutes, and often more than $1. Start with a few pages.</li>
+          <li>Each approval waits for you, so auto-approve is much quicker for long jobs.</li>
+          <li>Doing a few jobs a month costs less than a $20 monthly AI plan. For everyday questions, a plan is usually better value.</li>
+          <li>These are our own tests at December 2026 prices. The running estimate is at the bottom of each job.</li>
+        </ul></details>
+        <details class="soft"><summary>Tips for better results</summary><ul>
+          <li>Say where to start, what to do, what you want back and what not to do.</li>
+          <li>Ask for one thing at a time. Shorter jobs cost less and go wrong less often.</li>
+          <li>Set a boundary, such as "Only visit example.com" or "Check the first five pages only."</li>
+          <li>Ask for proof, such as the page address or a screenshot for each problem it finds.</li>
+          <li>Check important findings yourself. NOCA can misread a page.</li>
+          <li>Keep passwords, payments and private files out of jobs.</li>
+          <li>Press Ctrl+Enter in the box above to run the job.</li>
+        </ul></details>
         <p class="soft"><a href="https://github.com/SpaceOceanCorp/noca-control-panel/blob/main/docs/how-to.md" target="_blank" rel="noopener">How to use this, with example requests</a> · <a href="https://github.com/SpaceOceanCorp/noca-control-panel/blob/main/docs/faq.md" target="_blank" rel="noopener">FAQ</a> · <a href="https://github.com/SpaceOceanCorp/noca-control-panel" target="_blank" rel="noopener">Code on GitHub</a></p>
       </form>
     </section>
@@ -119,6 +140,7 @@ footer{max-width:1160px;margin:0 auto;padding:0 24px 28px}
     <section id="job" class="card" hidden aria-labelledby="jobState">
       <h2 id="jobState" role="status"></h2>
       <p id="jobQuery" class="request"></p>
+      <p id="jobNote" class="note" hidden></p>
       <div id="questions"></div>
       <div id="answerBox" hidden><p id="answer" class="answer"></p></div>
       <div class="row" id="controls">
@@ -126,6 +148,8 @@ footer{max-width:1160px;margin:0 auto;padding:0 24px 28px}
         <button type="button" data-act="resume">Resume</button>
         <button type="button" data-act="stop">Stop job</button>
       </div>
+      <label class="check" id="jobAutoRow"><input type="checkbox" id="jobAuto"><span>Auto-approve browser and desktop actions for this job</span></label>
+      <p class="soft" id="jobMode"></p>
       <div class="row" id="after">
         <button type="button" id="again">Use this request again</button>
         <button type="button" id="copy">Copy answer</button>
@@ -152,7 +176,7 @@ footer{max-width:1160px;margin:0 auto;padding:0 24px 28px}
     <p id="noJobs" class="soft">Your jobs will be listed here.</p>
   </aside>
 </main>
-<footer class="soft">Made by Space Ocean. Not an NVIDIA product.</footer>
+<footer class="soft">Not an NVIDIA product.</footer>
 
 <script nonce="__NONCE__">
 const $ = id => document.getElementById(id);
@@ -162,6 +186,15 @@ const NAMES = {queued:'In the queue', starting:'Planning', running:'Working', aw
   interrupted:'Interrupted', completed:'Finished', failed:'Failed', stopped:'Stopped'};
 const STEP = {completed:'Done', failed:'Failed', awaiting_input:'Waiting for you', interrupted:'Interrupted', waiting:'Not done yet'};
 const CHECK = {satisfied:'Confirmed', unsatisfied:'Not met', unknown:'Not confirmed'};
+const EXAMPLES = [
+  ['Look at the desktop (safe first job)', 'Take a screenshot of the current desktop and describe what is visible. Do not interact with applications or change files.'],
+  ['Check a website for problems', 'Open https://example.com in the browser and visit every page in the main menu. List any broken links, missing images or typos, with the page each one is on. Only visit pages on that site. Do not type into or submit any forms, do not sign in to anything, and do not use the terminal.'],
+  ['See a website as a new visitor', 'Open https://example.com in the browser as a first-time visitor. Tell me the five most confusing things, most serious first, and how to fix each one. Do not submit any forms.'],
+  ['Compare products in a table', 'Compare PRODUCT A, PRODUCT B and PRODUCT C using only their official websites. Make a table with price, main features and limits. Include the links you used. Do not buy or sign up for anything.'],
+  ['Summarize recent news', 'Open https://example.com in the browser and find the three newest articles about TOPIC. For each one, give me the title, date, link and a one-sentence summary.'],
+  ['Learn how to do something in a program', 'Open PROGRAM and find out how to do TASK. Write the steps as a numbered list that a beginner could follow. Do not save any changes.'],
+  ['Check disk space', 'Use the terminal to check how much disk space is free. Tell me the total, used and free space. Do not change anything.'],
+];
 let current = null, view = null, state = null, settingsOpen = false, busy = false, asked = '', shotUrl = null, misses = 0;
 let jobs = null, shots = [], shotIndex = -1, shotShown = '', activity = null, keyNames = null;
 
@@ -345,6 +378,11 @@ function drawJob(){
   $('controls').hidden = done;
   $('after').hidden = !done; $('copy').hidden = !view.answer;
   $('correctForm').hidden = !live;
+  $('jobNote').textContent = view.note; $('jobNote').hidden = !view.note;
+  $('jobAutoRow').hidden = done || view.auto === 'all' || s === 'queued'; $('jobAuto').disabled = busy;
+  if (!busy) $('jobAuto').checked = view.auto === 'some';
+  $('jobMode').textContent = done ? '' : [view.auto === 'all' ? 'Every action is auto-approved, including terminal commands. Press Stop job to end it.' : s === 'queued' && view.auto === 'some' ? 'Browser and desktop actions will be auto-approved.' : '',
+    view.limit ? `Pauses at about $${view.limit.toFixed(2)}, while this app is open.` : ''].filter(Boolean).join(' ');
   $('stepsBox').hidden = !view.steps.length;
   $('steps').replaceChildren(...view.steps.map(x => { const li = el('li'); li.append(el('div', x.text), el('div', [STEP[x.status] || x.status, x.where, x.note].filter(Boolean).join(' · '), 'soft')); return li; }));
   $('checksBox').hidden = !view.checks.length || s !== 'completed';
@@ -357,10 +395,12 @@ function drawQuestions(){
   const key = JSON.stringify(view.questions); if (key === asked) return; asked = key;
   $('questions').replaceChildren(...view.questions.map(q => {
     const box = el('div', null, 'ask'), row = el('div', null, 'row'), id = view.id;
+    if (q.auto) return el('p', 'Auto-approving: ' + q.approvals.map(a => a.plain || [a.where, a.tool].filter(Boolean).join(': ')).join(', '), 'soft');
+    if (q.recovery) box.append(el('p', 'An action failed or was cut off, so NOCA needs to know how to go on. If you are not sure, press "Use a safe answer" and then "Send answer".'));
     box.append(el('p', q.approvals.length ? 'NOCA wants to do this. Allow it?' : q.question));
     const send = (button, extra) => act(button, 'Sending…', async () => { view = await api('/api/answer', {id, request:q.id, ...extra}); });
     if (q.approvals.length){
-      for (const a of q.approvals) box.append(el('strong', [a.where, a.tool].filter(Boolean).join(': ')), el('pre', JSON.stringify(a.args, null, 2)));
+      for (const a of q.approvals) box.append(el('strong', a.plain || [a.where, a.tool].filter(Boolean).join(': ')), el('pre', JSON.stringify(a.args, null, 2)));
       const yes = el('button', 'Allow', 'main'), no = el('button', "Don't allow");
       yes.type = no.type = 'button';
       yes.onclick = () => send(yes, {decision:'approve'}); no.onclick = () => send(no, {decision:'deny'});
@@ -370,6 +410,11 @@ function drawQuestions(){
       input.setAttribute('aria-label', 'Your answer'); go.type = 'button';
       go.onclick = () => send(go, {message: input.value});
       box.append(input); row.append(go);
+      if (q.recovery){
+        const safe = el('button', 'Use a safe answer'); safe.type = 'button';
+        safe.onclick = () => { input.value = 'I have not checked what happened. Look at the current state first. Do not repeat an action that may already have worked. If it is safe to go on, continue with the original request. If not, stop and tell me the exact error.'; input.focus(); };
+        row.append(safe);
+      }
     }
     box.append(row); return box;
   }));
@@ -384,7 +429,13 @@ $('keyForm').onsubmit = e => { e.preventDefault(); act($('startBtn'), 'Starting�
   if (state.ready){ settingsOpen = false; $('query').focus(); }
 }); };
 $('routerStop').onclick = () => act($('routerStop'), 'Disconnecting…', async () => { state = await api('/api/stop-router', {}); settingsOpen = false; });
-$('example').onclick = () => { $('query').value = 'Take a screenshot of the current desktop and describe what is visible. Do not interact with applications or change files.'; $('query').focus(); };
+$('example').append(...EXAMPLES.map(([name], i) => { const o = el('option', name); o.value = i; return o; }));
+$('example').onchange = () => { const pick = EXAMPLES[$('example').value]; $('example').value = ''; if (pick){ $('query').value = pick[1]; $('query').focus(); } };
+$('query').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)){ e.preventDefault(); $('runForm').requestSubmit(); } };
+function drawAuto(){ $('autoAllRow').hidden = !$('auto').checked; if (!$('auto').checked) $('autoAll').checked = false; }
+$('auto').onchange = () => { drawAuto(); store('auto', $('auto').checked); };
+$('limit').onchange = () => store('limit', $('limit').value);
+$('jobAuto').onchange = () => { const on = $('jobAuto').checked; if (busy) return; act($('jobAuto'), '', async () => { view = await api('/api/control', {id: view.id, action:'auto', on}); }); };
 $('save').onclick = () => { const text = $('query').value.trim(); if (!text) return fail('Type a request to save first.'); fail(''); store('saved', [text, ...stored('saved', []).filter(x => x !== text)].slice(0, 20)); drawSaved(); };
 $('find').oninput = drawJobs;
 $('prev').onclick = () => { shotIndex--; showShot(); };
@@ -410,8 +461,9 @@ $('notify').onchange = async () => {
   $('notify').checked = on; store('notify', on);
 };
 $('runForm').onsubmit = e => { e.preventDefault(); act($('runBtn'), 'Adding job…', async () => {
-  const r = await api('/api/run', {query: $('query').value, unattended: $('unattended').checked});
-  $('query').value = ''; $('unattended').checked = false; await openJob(r.id); loadJobs();
+  const r = await api('/api/run', {query: $('query').value, limit: $('limit').value ? Number($('limit').value) : null,
+    auto: $('auto').checked ? ($('autoAll').checked ? 'all' : 'some') : 'off'});
+  $('query').value = ''; $('autoAll').checked = false; await openJob(r.id); loadJobs();
 }); };
 $('controls').onclick = e => { const b = e.target.closest('button'); if (!b) return;
   act(b, 'One moment…', async () => { view = await api('/api/control', {id: view.id, action: b.dataset.act}); loadJobs(); }); };
@@ -426,6 +478,7 @@ async function tick(){
   setTimeout(tick, 4000);
 }
 $('notify').checked = wantsNotice(); drawSaved();
+$('auto').checked = stored('auto', false) === true; $('limit').value = stored('limit', '2'); drawAuto();
 tick(); setInterval(() => { if (!document.hidden) loadJobs(); }, 30000);
 </script>
 </body>

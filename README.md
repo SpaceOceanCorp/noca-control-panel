@@ -1,13 +1,8 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/space-ocean-white.png">
-  <img src="assets/space-ocean-black.png" alt="Space Ocean" width="260">
-</picture>
-
 # NOCA Control Panel
 
 A local web page for running [NVIDIA NOCA](https://github.com/NVIDIA/NOCA), the computer-use agent, without typing commands.
 
-Made by Space Ocean. This is not an NVIDIA product and NVIDIA does not endorse it.
+This is not an NVIDIA product and NVIDIA does not endorse it.
 
 <img src="docs/screenshot.png" alt="NOCA Control Panel showing a finished job with its answer, steps, activity and estimated cost" width="800">
 
@@ -17,13 +12,20 @@ Made by Space Ocean. This is not an NVIDIA product and NVIDIA does not endorse i
 
 - Starts NOCA's gateway and model router, and checks that every part is working.
 - Runs jobs one after another from a queue.
-- Shows each action NOCA wants approved, with **Allow** and **Don't allow** buttons.
+- Shows each action NOCA wants approved, in plain words, with **Allow** and **Don't allow** buttons.
+- Auto-approves browser and desktop actions if you tick the box, even in the middle of a job. Terminal commands still ask unless you allow those too.
+- Pauses a job when its estimated cost reaches a limit you set.
+- Fills in example requests for common jobs.
 - Shows the steps, activity, screenshots and answer while a job runs.
 - Pauses, resumes, stops or corrects a running job.
 - Counts tokens and estimates the cost at list prices.
 - Saves requests you use often, sends notifications, saves a report of any job, and deletes past jobs from your list.
 
 It uses only the Python standard library, so there is nothing else to install.
+
+## Time and cost
+
+Our own small jobs took from under 30 seconds to about 90 seconds and cost about $0.08 to $0.51 with Claude Opus 5.5. A website check costs more. See [what to expect](docs/how-to.md#how-long-it-takes-and-what-it-costs), with a comparison to monthly plans.
 
 ## Before you start
 
@@ -67,7 +69,8 @@ The app finds your sandbox and virtual machine by itself. To change something, c
 - **Your API key:** the app passes it to NOCA's router and never saves or logs it. For Anthropic, it first checks the key with a free request.
 - **Local only:** the page listens on `127.0.0.1` and refuses requests from other sites.
 - **Your data:** NOCA sends screenshots of its virtual machine to your model provider. Keep private files off that machine.
-- **Approvals:** NOCA decides which actions need approval. Ticking "Don't ask me to approve actions" turns those questions off for that job.
+- **Approvals:** NOCA decides which actions need approval. **Auto-approve browser and desktop actions** answers those for you, and your choice is remembered. It can click, type and submit forms without asking, so say in your request what it must not do. Terminal commands have their own box, which clears after each job.
+- **Cost limit:** this is an estimate, checked every few seconds while the app is open. A job can go a little over it. Set a spending limit with your provider too.
 - **Queue:** waiting jobs are kept in memory, so closing the app drops them. A job that has already started keeps running in NOCA.
 
 ## What it changes in NOCA
@@ -86,4 +89,4 @@ Tested for real only on Windows 11 with WSL2, Docker Desktop, a Multipass virtua
 
 ## License
 
-The code is under the [Apache License 2.0](LICENSE). The Space Ocean name and logo are not covered by that license.
+The code is under the [Apache License 2.0](LICENSE).

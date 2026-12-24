@@ -14,8 +14,8 @@ Keep the terminal window open while you use the app. Opening `index.html` by its
 
 ## Run your first job
 
-1. Press **Fill in a safe first job**. It only takes a screenshot and describes it.
-2. Leave "Don't ask me to approve actions during this job" unticked.
+1. Open **Fill in an example** and choose **Look at the desktop**. It only takes a screenshot and describes it.
+2. Leave **Auto-approve** unticked for now, so you can see what NOCA asks.
 3. Press **Run**. A job can take about 20 seconds to start.
 4. Read the answer. The steps, screenshots, activity and estimated cost are below it.
 
@@ -26,11 +26,56 @@ Keep the terminal window open while you use the app. Opening `index.html` by its
 | Let an action happen | Read what NOCA wants to do, then press **Allow** |
 | Refuse an action | Press **Don't allow** |
 | Change direction | Type in the correction box and press **Send correction** |
+| Stop the questions | Tick **Auto-approve browser and desktop actions for this job** |
 | Take a break | Press **Pause**, then **Resume** |
 | End the job | Press **Stop job** |
 | Line up more work | Type another job and press **Run**. It waits in the queue |
 
 Jobs run one at a time because they share one desktop.
+
+## Choose how much it asks
+
+| Setting | Good for |
+|---|---|
+| Nothing ticked | Your first jobs, and anything new |
+| **Auto-approve browser and desktop actions** | Reading and checking websites you trust. It still asks before terminal commands |
+| **Auto-approve terminal commands too** | Only jobs you would be happy to leave alone. It does everything without asking |
+
+A website check can ask dozens of times without auto-approve. With it on, NOCA can also click and type without asking, so say what it must not do.
+
+## How long it takes and what it costs
+
+Times and costs from our own jobs, using Claude Opus 5.5 at December 2026 list prices ($4 per million tokens in, $20 out):
+
+| Job | Time | Estimated cost |
+|---|---|---|
+| Run one terminal command | About 80 seconds, including waiting for approval | $0.08 |
+| One screenshot, described | About 25 seconds | $0.17 |
+| Two screenshots, with a correction and a pause | About 90 seconds | $0.51 |
+| Website check with setup problems, stopped partway | About 16 minutes, much of it waiting for answers | $1.38 |
+
+What to expect:
+
+- A job can take about 20 seconds to start.
+- NOCA works in small steps: look, decide, act, look again. It is usually slower than doing one simple thing yourself. It helps most when a job is long or dull and you can leave it.
+- Every approval waits for you, which is often the slowest part.
+- Checking every page of a website can take many minutes. We have not finished a full one yet, so start with "Check the first three pages only."
+- Longer jobs cost more per step, because NOCA sends the job's history to the model again each time.
+
+### Compared with other options
+
+| Option | How you pay | Best for |
+|---|---|---|
+| NOCA with an API key | Per job, as above | Occasional jobs on a separate desktop |
+| [Claude Pro](https://claude.com/pricing) | $20 a month, with usage limits | Everyday questions, writing and coding |
+| [Claude Max or Ultra](https://claude.com/pricing) | $100 or $200 a month, including the same amount in API credits | Heavy use. The credits could also pay for NOCA |
+| [ChatGPT Plus](https://openai.com/chatgpt/pricing/) | $20 a month, with usage limits | Everyday questions and writing |
+
+- **When NOCA saves money:** if you run fewer than about 40 to 120 small jobs a month ($0.17 to $0.51 each), it costs less than a $20 plan. The plans also do much more than run jobs, so they are not a like-for-like swap.
+- **When it does not:** if you already pay for a plan, NOCA's cost is on top of it.
+- **A cheaper model:** Claude Sonnet 5.6 costs half as much per token ($2 in, $10 out), so the same job could cost about half. We have not tested it with NOCA, and it may need more steps.
+
+Prices change, so check them before you decide.
 
 ## How to write a good request
 
@@ -100,6 +145,8 @@ Websites can contain text written to trick an AI. Read each approval before you 
 
 ## Save time
 
+- **Fill in an example** has ready-made requests. Change the parts in capitals and the example.com address.
+- **Ctrl+Enter** runs the job.
 - **Save this request** keeps a request you use often.
 - **Use this request again** copies an old job's request into the box.
 - **Save report** downloads the request, answer, steps, activity and cost as a text file.
@@ -108,6 +155,7 @@ Websites can contain text written to trick an AI. Read each approval before you 
 
 ## Keep the cost down
 
+- Set **Pause the job if its estimated cost reaches**. Resume the job if you want it to carry on; the limit does not apply again.
 - Ask for one thing at a time.
 - Say when to stop, for example "Check the first five pages only."
 - Look at the estimated cost after a small job before you run a bigger one.

@@ -53,7 +53,8 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.noca = FakeNoca()
         for name, value in {"noca": self.noca.run, "noca_json": self.noca.json, "sandbox": lambda: "box",
-                            "set_reply_limit": lambda: None, "queue": server.Queue()}.items():
+                            "set_reply_limit": lambda: None, "queue": server.Queue(), "watch": server.Watch(),
+                            "activity": server.Activity()}.items():
             patch = mock.patch.object(server, name, value)
             patch.start()
             self.addCleanup(patch.stop)
@@ -114,6 +115,99 @@ class QueueTests(Base):
         server.queue.step()
         self.assertIn("--query=--approve-tools", self.noca.calls[-1])
         self.assertNotIn("--approve-tools", self.noca.calls[-1])
+
+
+class WatchTests(Base):
+    def ask(self, tool="browser", profile="browser_use", request="request-1", kind=True, **args):
+        approvals = [{"tool": tool, "profile": profile, "args": args}] if kind else []
+        self.noca.tasks["a"] = {"task_id": "a", "state": "awaiting_feedback", "requests": [
+            {"id": request, "kind": "input", "status": "pending", "payload": {"approvals": approvals}}]}
+
+    def approvals(self):
+        return [c for c in self.noca.calls if c[:2] == ("task", "respond")]
+
+    def spend(self, dollars):
+        self.noca.events = [{"seq": 1, "kind": "audit", "data": {"event": "model_response",
+                             "response": {"model_name": "claude-opus-5-5"},
+                             "usage": {"input_tokens": int(dollars * 250_000), "output_tokens": 0}}}]
+
+    def test_browser_and_desktop_are_approved_when_switched_on(self):
+        for tool, profile in (("browser", "browser_use"), ("computer", "computer_use")):
+            self.noca.calls.clear()
+            self.ask(tool, profile, command="state")
+            server.watch.set("a", auto=False)
+            server.watch.step()
+            self.assertEqual(self.approvals(), [])
+            server.post_control({"id": "a", "action": "auto", "on": True})
+            server.watch.step()
+            self.assertIn("--decision=approve", self.approvals()[0])
+
+    def test_everything_else_still_asks(self):
+        server.watch.set("a", auto=True)
+        for tool, profile in (("terminal", "terminal_use"), ("terminal", "browser_use"), ("mcp", "browser_use"),
+                              ("browser", "terminal_use"), (None, None)):
+            self.ask(tool, profile, shell_command="ls")
+            server.watch.step()
+        self.ask(kind=False)
+        server.watch.step()
+        self.assertEqual(self.approvals(), [])
+
+    def test_a_mixed_request_still_asks(self):
+        self.ask(command="state")
+        self.noca.tasks["a"]["requests"][0]["payload"]["approvals"].append(
+            {"tool": "terminal", "profile": "terminal_use", "args": {"shell_command": "rm x"}})
+        server.watch.set("a", auto=True)
+        server.watch.step()
+        self.assertEqual(self.approvals(), [])
+
+    def test_only_the_chosen_job_is_approved(self):
+        self.ask(command="state")
+        server.watch.set("b", auto=True)
+        server.watch.step()
+        self.assertEqual(self.approvals(), [])
+
+    def test_limit_pauses_a_running_job_once(self):
+        self.noca.tasks["a"] = {"task_id": "a", "state": "running"}
+        server.watch.set("a", limit=1.0)
+        self.spend(0.5)
+        server.watch.step()
+        self.assertNotIn("pause", [c[1] for c in self.noca.calls])
+        server.activity.jobs.clear()
+        self.spend(1.2)
+        server.watch.step()
+        server.watch.step()
+        self.assertEqual([c[1] for c in self.noca.calls].count("pause"), 1)
+        self.assertIn("$1.00", server.task_view("a")["note"])
+
+    def test_limit_comes_before_auto_approve(self):
+        self.ask(command="state")
+        self.spend(2)
+        server.watch.set("a", auto=True, limit=1.0)
+        server.watch.step()
+        server.watch.step()
+        self.assertEqual(self.approvals(), [])
+
+    def test_failure_turns_auto_approve_off(self):
+        self.ask(command="state")
+        server.watch.set("a", auto=True)
+        with mock.patch.object(server, "post_answer", side_effect=server.AppError("no")):
+            server.watch.step()
+        self.assertEqual(server.task_view("a")["auto"], "off")
+
+    def test_queued_job_keeps_its_settings_until_it_starts(self):
+        with mock.patch.object(server, "health", lambda: {"ready": True}):
+            job = server.post_run({"query": "x", "auto": "some", "limit": 2})["id"]
+            for bad in ({"auto": "yes"}, {"limit": True}, {"limit": 0}, {"limit": "2"}, {"limit": float("nan")}):
+                with self.assertRaises(server.AppError):
+                    server.post_run({"query": "x", **bad})
+        server.watch.step()
+        self.assertEqual((server.task_view(job)["auto"], server.task_view(job)["limit"]), ("some", 2))
+        server.queue.step()
+        self.assertNotIn("--approve-tools", self.noca.calls[-1])
+        self.assertTrue(server.watch.get(job)["auto"])
+        self.noca.tasks[job]["state"] = "completed"
+        server.watch.step()
+        self.assertFalse(server.watch.step())
 
 
 class DeleteTests(Base):
@@ -259,12 +353,11 @@ class HttpTests(Base):
             self.assertEqual(self.ask("POST", "/api/run", b"{}", **bad)[0].status, 403, bad)
         self.assertEqual(self.ask("POST", "/api/run", b"{}", Origin=None)[0].status, 403)
 
-    def test_page_and_logo_load_with_a_strict_policy(self):
+    def test_page_loads_with_a_strict_policy(self):
         reply, data = self.ask("GET", "/", X_App_Token=None, Origin=None)
         self.assertEqual(reply.status, 200)
         self.assertIn("default-src 'none'", reply.getheader("Content-Security-Policy"))
         self.assertNotIn(b"__TOKEN__", data)
-        self.assertEqual(self.ask("GET", "/assets/space-ocean-black.png", X_App_Token=None)[0].status, 200)
 
     def test_other_files_are_not_served(self):
         for path in ("/config.json", "/assets/../server.py", "/server.py", "/api/shot/a/..%2f..%2fx.png",

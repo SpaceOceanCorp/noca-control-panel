@@ -10,7 +10,7 @@ For step-by-step help and example requests, see [How to use NOCA Control Panel](
 
 ### What is NOCA Control Panel?
 
-A local web page for running NOCA without typing commands. Space Ocean made it. It is not an NVIDIA product.
+A local web page for running NOCA without typing commands. It is not an NVIDIA product.
 
 ### Is it a chatbot?
 
@@ -32,7 +32,15 @@ Yes, the app and NOCA are free. Your model provider charges you for each job.
 
 ### What does a job cost?
 
-Our small test jobs cost about $0.08 to $0.51 with Claude Opus 5.5 at December 2026 prices. Longer jobs cost more. The app shows an estimate for models it has prices for, and your provider's bill is the real figure.
+Our small test jobs cost about $0.08 to $0.51 with Claude Opus 5.5 at December 2026 prices. A website check can pass $1. See [how long it takes and what it costs](how-to.md#how-long-it-takes-and-what-it-costs). The app shows an estimate for models it has prices for, and your provider's bill is the real figure.
+
+### Is it cheaper than a monthly plan?
+
+Only if you run a few jobs. At $0.17 to $0.51 a job, a $20 monthly plan costs the same as about 40 to 120 small jobs. For everyday questions and writing, a plan is usually the better value.
+
+### Can I set a spending limit?
+
+Yes, for each job. Fill in **Pause the job if its estimated cost reaches**. The app must stay open for this to work, it only knows the prices of some models, and a job can go a little over. Your provider's own spending limit is the safer backstop.
 
 ### Does a Claude subscription cover it?
 
@@ -54,7 +62,14 @@ Your requests, NOCA's screenshots and the output of its commands go to your mode
 
 ### Will it ask before doing things?
 
-NOCA decides which actions need approval, and the app shows them with **Allow** and **Don't allow** buttons. It does not ask about everything. Ticking "Don't ask me to approve actions during this job" turns the questions off for that job.
+NOCA decides which actions need approval, and the app shows them with **Allow** and **Don't allow** buttons. It does not ask about everything.
+
+### What does auto-approve do?
+
+- **Auto-approve browser and desktop actions:** the app says yes to those for you. NOCA still asks before terminal commands. You can switch this on or off in the middle of a job.
+- **Auto-approve terminal commands too:** NOCA does everything without asking. You choose this before the job starts, and it can't be switched off afterwards except with **Stop job**.
+
+Auto-approve includes clicking and typing, so NOCA could submit a form. Say in your request what it must not do. A desktop action could also open a terminal window, so use auto-approve only for jobs and websites you trust. NOCA's ordinary questions still wait for you.
 
 ### Can other people on my network open the page?
 
@@ -62,13 +77,33 @@ No. It only accepts connections from your own computer.
 
 ## Problems
 
-### The page is missing the logo or the key box
+### Auto-approve is slow, or stopped
+
+The app checks every few seconds and must stay open. If it is closed, the job waits for you. After reopening, open the job and tick auto-approve again.
+
+### It says "Recovery required"
+
+An action failed or was cut off, and NOCA doesn't know whether it took effect. Press **Use a safe answer**, read it, then press **Send answer**.
+
+### Websites do not open, or it says "Could not resolve host"
+
+NOCA's desktop can't look up website names. On an Ubuntu virtual machine, run this inside it:
+
+```bash
+sudo mkdir -p /etc/systemd/resolved.conf.d
+printf '[Resolve]\nDNS=1.1.1.1 8.8.8.8\nDomains=~.\n' | sudo tee /etc/systemd/resolved.conf.d/dns.conf
+sudo systemctl restart systemd-resolved
+```
+
+This sends lookups to Cloudflare and Google. To undo it, delete `dns.conf` and restart the service again.
+
+### The page is missing buttons or the key box
 
 An older copy of the app is still running. Close the app's window and its terminal window, then open it again.
 
 ### It says "Paste the new API key first"
 
-You pressed **Replace key** with an empty box. If the top of the page says **Ready**, your key is already working and you can ignore the message.
+You pressed **Start** or **Replace key** with an empty box. If the top of the page says **Ready**, your key is already working and you can ignore the message.
 
 ### My job failed with error 400
 
@@ -104,7 +139,7 @@ It should, but we have only tested Windows 11 with WSL2, Docker Desktop and a Mu
 
 ### Can it run several jobs at once?
 
-No. They share one desktop, so they run one after another.
+No. NOCA allows one active job per sandbox, and each sandbox needs its own desktop. Extra jobs wait in the queue and run one after another.
 
 ### How do I report a problem?
 

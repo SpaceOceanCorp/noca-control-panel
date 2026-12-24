@@ -28,7 +28,7 @@ MAX_BODY = 64 * 1024
 VM_PORTS = (8000, 8001, 8002)
 MULTIPASS = ("multipass", "/mnt/c/Program Files/Multipass/bin/multipass.exe")
 EDGE = "/mnt/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
-ASSETS = {"/assets/space-ocean-black.png", "/assets/space-ocean-white.png"}
+PAGE = (HERE / "index.html").read_text(encoding="utf-8")  # read once, so an update never mixes old and new
 FINISHED = ("completed", "failed", "stopped")
 # US dollars per million tokens (input, output). List prices, December 2026.
 PRICES_DATE = "December 2026"
@@ -317,8 +317,73 @@ def readable(reason):
 
 
 def blank_view(job):
+    watched = watch.get(job["id"])
     return {"id": job["id"], "query": job["query"], "state": job["state"], "calls": 0, "steps": [],
-            "questions": [], "answer": job.get("error", ""), "checks": []}
+            "questions": [], "answer": job.get("error", ""), "checks": [], "limit": watched["limit"],
+            "note": watched["note"], "auto": "all" if job["unattended"] else "some" if watched["auto"] else "off"}
+
+
+class Watch:
+    """Approves browser and desktop actions when asked to, and pauses jobs that reach a cost limit."""
+
+    def __init__(self):
+        self.lock, self.wake, self.jobs = threading.RLock(), threading.Event(), {}
+
+    def get(self, task_id):
+        with self.lock:
+            return dict(self.jobs.get(task_id) or {"auto": False, "limit": None, "note": ""})
+
+    def set(self, task_id, **changes):
+        with self.lock:
+            self.jobs[task_id] = {**self.get(task_id), **changes}
+        self.wake.set()
+
+    def step(self):
+        """Look after each watched job once. Returns False when there is nothing to watch."""
+        with self.lock:
+            watched = [i for i, j in self.jobs.items() if j["auto"] or j["limit"]]
+        if not watched:
+            return False
+        waiting = {j["id"] for j in queue.all() if j["state"] not in FINISHED}  # read before NOCA's own list
+        states = {t.get("task_id"): t.get("state") for t in raw_tasks()}
+        for task_id in watched:
+            if task_id in waiting:
+                continue
+            if states.get(task_id) in (None, *FINISHED):
+                with self.lock:
+                    self.jobs.pop(task_id, None)
+                continue
+            try:
+                self.look_after(task_id, states[task_id])
+            except AppError as error:
+                self.set(task_id, auto=False, note=f"Auto-approve was turned off: {error}")
+        return True
+
+    def look_after(self, task_id, state):
+        job = self.get(task_id)
+        if job["limit"] and state in ("running", "awaiting_feedback"):
+            if (activity.get(task_id)["cost"] or 0) >= job["limit"]:
+                self.set(task_id, auto=False, limit=None, note=f"This job reached your ${job['limit']:.2f} limit.")
+                if state == "running":
+                    noca("task", "pause", sandbox(), f"--task-id={task_id}", timeout=120)
+                return
+        if job["auto"] and state == "awaiting_feedback":
+            for question in task_view(task_id)["questions"]:
+                if question["auto"] and self.get(task_id)["auto"]:
+                    post_answer({"id": task_id, "request": question["id"], "decision": "approve"})
+
+    def run(self):
+        while True:
+            try:
+                active = self.step()
+            except Exception as error:  # keep watching; the next pass tries again
+                print("watch:", type(error).__name__, flush=True)
+                active = True
+            self.wake.wait(2 if active else 60)
+            self.wake.clear()
+
+
+watch = Watch()
 
 
 class Queue:
@@ -488,23 +553,53 @@ def shape_task(task_id, raw):
             "where": PROFILES.get(item.get("profile") or known.get("profile"), ""),
             "status": done.get("status") or "waiting", "note": done.get("note", ""),
         })
-    questions = []
+    questions, watched = [], watch.get(task_id)
+    everything = (raw.get("checkpoint") or {}).get("approve_tools") is True
     for item in raw.get("requests") or []:
         if item.get("kind") != "input" or item.get("status") != "pending":
             continue
         payload = item.get("payload") or {}
+        approvals = payload.get("approvals") or []
         questions.append({
             "id": item.get("id"), "question": payload.get("question") or "NOCA needs your input.",
+            "recovery": str(item.get("id")).startswith("recovery-"),
+            "auto": watched["auto"] and bool(approvals) and all(can_auto_approve(a) for a in approvals),
             "approvals": [{"tool": a.get("tool"), "where": PROFILES.get(a.get("profile"), ""),
-                           "args": a.get("args")} for a in payload.get("approvals") or []],
+                           "args": a.get("args"), "plain": plain_action(a)} for a in approvals],
         })
     return {
         "id": task_id, "query": raw.get("original_query") or "", "state": raw.get("state"),
         "calls": raw.get("used_requests") or 0, "steps": steps, "questions": questions,
+        "auto": "all" if everything else "some" if watched["auto"] else "off",
+        "limit": watched["limit"], "note": watched["note"],
         "answer": readable(final.get("conclusion") or ""),
         "checks": [{"text": r.get("requirement"), "status": r.get("status"),
                     "reason": readable(r.get("reason") or "")} for r in final.get("requirements") or []],
     }
+
+
+def can_auto_approve(approval):
+    """Only the browser and desktop. Terminal commands and any other tool still need a person."""
+    return (approval.get("tool"), approval.get("profile")) in {("browser", "browser_use"), ("computer", "computer_use")}
+
+
+PLAIN = {
+    "init": "Open the browser", "state": "Look at the page that is open", "content": "Read the text on this page",
+    "screenshot": "Take a screenshot", "scroll": "Scroll the page", "click": "Click something on the page",
+    "back": "Go back one page", "type": "Type text", "input": "Type text into a box", "close": "Close the browser",
+}
+
+
+def plain_action(approval):
+    """A short plain description. The page always shows the exact action below it."""
+    args = approval.get("args") if isinstance(approval.get("args"), dict) else {}
+    if approval.get("tool") == "terminal":
+        return "Run a command in the terminal" if args.get("shell_command") else "Use the terminal"
+    if approval.get("tool") != "browser":
+        return ""
+    if args.get("command") == "navigate":
+        return f"Open {args.get('url')}"[:300]
+    return PLAIN.get(args.get("command"), "") if isinstance(args.get("command"), str) else ""
 
 
 # ------------------------------------------------------------ Activity and cost
@@ -644,7 +739,15 @@ def post_run(body):
     query = need_text(body, "query", 20000, "what you want NOCA to do")
     if not health()["ready"]:
         raise AppError("NOCA is not ready yet. Press Start first.")
-    return {"id": queue.add(query, body.get("unattended") is True)}
+    auto, limit = body.get("auto", "off"), body.get("limit")
+    if auto not in ("off", "some", "all"):
+        raise AppError("Choose how to handle approvals.")
+    if limit is not None and (type(limit) not in (int, float) or not 0.05 <= limit <= 1000):
+        raise AppError("The cost limit must be between $0.05 and $1,000, or empty.")
+    with watch.lock:  # the watcher must not see the job before its settings are in place
+        task_id = queue.add(query, auto == "all")
+        watch.set(task_id, auto=auto == "some", limit=limit)
+    return {"id": task_id}
 
 
 def post_answer(body):
@@ -676,6 +779,9 @@ def post_control(body):
         if busy_job(ignore=task_id):
             raise AppError("Another job is using the desktop. Wait for it to finish, or stop it first.")
         noca("task", "start", sandbox(), name, timeout=120)
+        watch.set(task_id, note="")
+    elif action == "auto":
+        watch.set(task_id, auto=body.get("on") is True, note="")
     elif action == "correct":
         noca("task", "inject", sandbox(), name, "--message=" + need_text(body, "message", 10000, "your correction"))
     else:
@@ -743,8 +849,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def page(self):
         nonce = secrets.token_urlsafe(16)
-        page = (HERE / "index.html").read_text(encoding="utf-8")
-        page = page.replace("__TOKEN__", TOKEN).replace("__NONCE__", nonce)
+        page = PAGE.replace("__TOKEN__", TOKEN).replace("__NONCE__", nonce)
         policy = (f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
                   "img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; "
                   "frame-ancestors 'none'")
@@ -752,13 +857,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.partition("?")[0]
-        public = path == "/" or path in ASSETS
-        if not self.allowed(api=not public):
+        if not self.allowed(api=path != "/"):
             return self.reply(403, {"error": "Not allowed."})
         if path == "/":
             return self.page()
-        if path in ASSETS:
-            return self.reply(200, (HERE / path[1:]).read_bytes(), "image/png")
         if path in GETS:
             return self.guarded(GETS[path])
         parts = path.split("/")[2:]
@@ -820,6 +922,7 @@ def main():
             open_page()
         return
     threading.Thread(target=queue.run, daemon=True).start()
+    threading.Thread(target=watch.run, daemon=True).start()
     print(f"NOCA Control Panel is running at http://localhost:{PORT}/\n"
           "Keep this window open; close it to quit the app.", flush=True)
     if show:
