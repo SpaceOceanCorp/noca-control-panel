@@ -24,6 +24,7 @@ Keep the terminal window open while you use the app. Opening `index.html` by its
 | You want to | Do this |
 |---|---|
 | Let an action happen | Read what NOCA wants to do, then press **Allow** |
+| Answer a question | Read it in the job, then type your answer in the box on the left and press **Send answer** |
 | Refuse an action | Press **Don't allow** |
 | Change direction or add something | Open the job, type in the box on the left and press **Send**. It works while NOCA is working, waiting or paused |
 | Ask a follow-up when it has finished | Type in the same box and press **Run follow-up**. This starts a new job that knows the earlier request and answer |

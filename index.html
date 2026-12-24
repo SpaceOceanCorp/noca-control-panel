@@ -24,6 +24,18 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(300px,23fr) m
 .card{display:flex;flex-direction:column;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;min-width:0;min-height:0}
 .grow{flex:1;min-height:0;overflow:auto}
 #error{margin:10px 16px 0}
+/* Moves only while something is really going on. */
+.moving{height:4px;flex:none;border-radius:2px;background:var(--line);overflow:hidden;position:relative}
+.moving::after{content:"";position:absolute;inset:0 65% 0 0;border-radius:2px;background:var(--accent);animation:sweep 1.5s ease-in-out infinite alternate}
+.moving[hidden]{display:none}
+@keyframes sweep{from{transform:translateX(0)}to{transform:translateX(186%)}}
+@media (prefers-reduced-motion:reduce){.moving::after{inset:0;animation:fade 1.6s ease-in-out infinite alternate}}
+@keyframes fade{from{opacity:.25}to{opacity:1}}
+#nothing{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center}
+#nothing[hidden]{display:none}
+#waitName{font-size:26px;font-weight:600;line-height:1.3;max-width:34ch;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
+#waitName.pulse{animation:fade 1.3s ease-in-out infinite alternate}
+#busyBar{position:absolute;left:0;right:0;border-radius:0}
 .pill{font-size:14px;font-weight:600;color:var(--soft)}
 .pill.good{color:var(--good)}.pill.bad{color:var(--bad)}
 .push{margin-left:auto}
@@ -47,7 +59,6 @@ button.link{border:0;padding:0;min-height:0;color:var(--accent);text-decoration:
 .note{border-radius:8px;padding:8px 14px;background:var(--warnbg);color:var(--warn)}
 .ask{display:grid;gap:8px;border:2px solid var(--warn);background:var(--warnbg);border-radius:9px;padding:10px 14px}
 .wants{display:grid;gap:6px;max-height:22vh;overflow:auto}
-.ask textarea{min-height:64px}
 #questions:empty{display:none}
 #questions{display:grid;gap:8px}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:8px;margin:0;font:13px/1.4 Consolas,monospace}
@@ -114,6 +125,7 @@ ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 
   <button id="settings" type="button" aria-expanded="false" aria-controls="setup">Settings</button>
   <button id="shutdown" type="button">Shut down</button>
 </header>
+<div><div id="busyBar" class="moving" hidden></div></div>
 <p id="error" class="msg" role="alert" hidden></p>
 <main>
   <section id="compose" class="card">
@@ -184,8 +196,9 @@ ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 
   <section id="deskPanel" class="card" hidden aria-labelledby="deskTitle">
     <div class="head"><h2 id="deskTitle">NOCA's desktop</h2><button type="button" id="deskClose">Close</button></div>
     <div id="deskSlot" class="grow"><div id="desk">
+      <div id="liveBar" class="moving"></div>
       <div id="live" tabindex="0" role="application" aria-label="NOCA's desktop. Click, scroll and type here."><img id="liveImg" alt="" draggable="false"></div>
-      <p class="soft"><span id="liveSays" role="status">Connecting…</span> Click on the picture, then type. Your clicks and typing go straight to this desktop, not to the model, but NOCA's screenshots can show the result.</p>
+      <p class="soft"><span id="liveSays" role="status">Connecting. The first time can take half a minute.</span> Click on the picture, then type. Your clicks and typing go straight to this desktop, not to the model, but NOCA's screenshots can show the result.</p>
     </div></div>
   </section>
 
@@ -244,6 +257,7 @@ ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 
       </div>
     </div>
     <p id="jobQuery" class="request"></p>
+    <div id="working" hidden><div class="moving"></div><p id="workingSays" class="soft"></p></div>
     <p id="jobNote" class="note" hidden></p>
     <div id="questions"></div>
     <div class="tabs" id="tabs" role="group" aria-label="Job details">
@@ -259,7 +273,7 @@ ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 
       <div class="row"><button type="button" id="prev">Previous</button><button type="button" id="next">Next</button><span id="shotAt" class="soft" role="status"></span></div></div>
     <div id="stepsBox" class="grow" tabindex="0" aria-label="Steps"><ol id="steps" class="steps"></ol><div id="checksBox"><h3>What NOCA checked</h3><ol id="checks" class="steps"></ol></div></div>
     <ol id="activity" class="grow activity" tabindex="0" aria-label="Activity"></ol>
-    <p id="nothing" class="grow soft">Nothing to show yet. A job can take a minute to start.</p>
+    <div id="nothing" class="grow"><p id="waitName"></p><p id="waitSays" class="soft"></p><button type="button" id="waitOpen" hidden>Open that job</button></div>
     <label class="check" id="jobAutoRow"><input type="checkbox" id="jobAuto"><span>Auto-approve browser and desktop actions for this job</span></label>
     <p class="soft"><span id="jobMode"></span> <span id="calls"></span></p>
   </section>
@@ -317,23 +331,31 @@ async function api(path, body){
 }
 async function act(button, label, work){
   if (busy) return;
-  busy = true; fail('');
+  busy = true; $('busyBar').hidden = false; fail('');
   const old = button.textContent; button.textContent = label; button.disabled = true;
   try { await work(); } catch (e) { fail(e.message); }
-  button.textContent = old; button.disabled = false; busy = false; if (off) return; drawHealth(); drawJobs(); drawJob();
+  button.textContent = old; button.disabled = false; busy = false; $('busyBar').hidden = true; if (off) return; drawHealth(); drawJobs(); drawJob();
 }
 
+// Each side of the box keeps its own half-typed words.
+const drafts = {};
+function setAim(next){
+  if (next !== aim){ drafts[aim] = $('query').value; aim = next; $('query').value = drafts[next] || ''; drafts[next] = ''; }
+  drawBox(); drawSave();
+}
+// The question NOCA wants answered in words, if there is one.
+function toAnswer(){ return view?.questions.find(q => !q.auto && !q.approvals.length); }
 // One box: it starts a new job, guides the open one, or follows up on it.
 function drawBox(){
-  const here = !!view && aim === 'this', done = here && DONE.includes(view.state), queued = here && view.state === 'queued', guide = here && !done;
+  const here = !!view && aim === 'this', done = here && DONE.includes(view.state), queued = here && view.state === 'queued', guide = here && !done, answer = guide && !!toAnswer();
   $('aim').hidden = !view; for (const b of $('aim').children) b.setAttribute('aria-pressed', String(b.dataset.aim === (here ? 'this' : 'new')));
-  $('queryTitle').textContent = done ? 'Ask a follow-up, or give NOCA more to do' : queued ? 'Add to this request before it starts' : guide ? 'Tell NOCA something new' : 'What should NOCA do?';
-  $('query').placeholder = done ? 'For example: Now check the Contact page too' : guide ? 'For example: Skip the blog and only check the About page' : '';
+  $('queryTitle').textContent = answer ? "Answer NOCA's question" : done ? 'Ask a follow-up, or give NOCA more to do' : queued ? 'Add to this request before it starts' : guide ? 'Tell NOCA something new' : 'What should NOCA do?';
+  $('query').placeholder = answer ? '' : done ? 'For example: Now check the Contact page too' : guide ? 'For example: Skip the blog and only check the About page' : '';
   $('options').hidden = $('save').hidden = guide;
-  if (!busy) $('runBtn').textContent = done ? 'Run follow-up' : guide ? 'Send' : 'Run';
+  if (!busy) $('runBtn').textContent = done ? 'Run follow-up' : answer ? 'Send answer' : guide ? 'Send' : 'Run';
   $('runBtn').disabled = busy || (!guide && !state?.ready);
   $('said').textContent = !here ? '' : view.unsent ? 'Saved. NOCA is busy planning and will get your message in a moment.' : said; $('said').hidden = !$('said').textContent;
-  if (state) $('runHelp').textContent = guide ? (queued ? '' : 'NOCA changes its plan at its next step. It keeps what it has already done.') : state.ready ? (state.offline?.on ? 'Runs on this computer at no cost. Extra jobs wait in the queue.' : 'Uses your API credit. Extra jobs wait in the queue.') : 'Start NOCA to run a job.';
+  if (state) $('runHelp').textContent = answer ? 'NOCA is waiting for this before it goes on.' : guide ? (queued ? '' : 'NOCA changes its plan at its next step. It keeps what it has already done.') : state.ready ? (state.offline?.on ? 'Runs on this computer at no cost. Extra jobs wait in the queue.' : 'Uses your API credit. Extra jobs wait in the queue.') : 'Start NOCA to run a job.';
 }
 function drawHealth(){
   if (!state) return;
@@ -369,7 +391,9 @@ function drawTabs(){
   if (!view) return;
   const have = {live: !!state?.ready && !DONE.includes(view.state) && view.state !== 'queued', answer: !!view.answer, screen: shots.length > 0, steps: view.steps.length > 0, activity: !!activity?.lines.length};
   const order = DONE.includes(view.state) ? ['answer','steps','screen','activity'] : ['live','screen','steps','activity','answer'];
-  const show = have[tab] ? tab : order.find(x => have[x]);
+  // Until NOCA has done something, the job's name stays in the middle unless a tab is chosen.
+  const early = ['queued','starting'].includes(view.state) && !have.steps && !have.screen && !have.answer;
+  const show = have[tab] ? tab : early ? '' : order.find(x => have[x]);
   for (const b of $('tabs').children){ b.disabled = !have[b.dataset.tab]; b.setAttribute('aria-pressed', String(b.dataset.tab === show)); }
   for (const [name, id] of [['live','liveBox'],['answer','answerBox'],['screen','screenBox'],['steps','stepsBox'],['activity','activity']]) $(id).hidden = name !== show;
   $('nothing').hidden = !!show;
@@ -467,11 +491,11 @@ function drawSaved(){
   drawSave();
 }
 function drawSave(){ $('save').textContent = stored('saved', []).includes($('query').value.trim()) ? 'Remove saved' : 'Save request'; }
-function fill(text){ aim = 'new'; drawBox(); $('query').value = text; $('query').focus(); drawSave(); }
+function fill(text){ setAim('new'); $('query').value = text; $('query').focus(); drawSave(); }
 
 async function openJob(id){
   // Half-typed words never move to another job: a new request stays a new request.
-  const draft = $('query').value.trim(); if (draft && aim === 'this' && id !== current) $('query').value = ''; if (!draft) aim = 'this';
+  if (id !== current){ drafts.this = ''; if (aim === 'this') $('query').value = ''; } if (!$('query').value.trim()) aim = 'this';
   current = id; view = null; asked = ''; shots = []; shotIndex = -1; shotShown = ''; activity = null; tab = ''; deskOpen = helpOpen = settingsOpen = false; $('activity').replaceChildren(); said = ''; drawBox();
   for (const b of $('jobs').querySelectorAll('button')) b.setAttribute('aria-current', String(b.dataset.job === id));
   await loadJob();
@@ -553,17 +577,35 @@ function drawJob(){
   $('checksBox').hidden = !view.checks.length || s !== 'completed';
   $('checks').replaceChildren(...view.checks.map(x => { const li = el('li'); li.append(el('div', x.text), el('div', [CHECK[x.status] || x.status, x.reason].filter(Boolean).join(' · '), 'soft')); return li; }));
   $('calls').textContent = usage();
-  drawTabs(); drawQuestions();
+  drawTabs(); drawQuestions(); drawBox(); drawWorking();
 }
+// Says what is happening and how long ago NOCA last did something, so a slow step looks different from a stuck one.
+let lastKey = '', lastAt = 0;
+function drawWorking(){
+  if (!view || off) return;
+  const s = view.state, key = [view.id, s, view.calls, activity?.lines.length || 0, view.steps.map(x => x.status).join()].join();
+  if (key !== lastKey){ lastKey = key; lastAt = Date.now(); }
+  const forYou = view.questions.some(q => !q.auto), ahead = s === 'queued' && jobs?.find(t => t.state === 'awaiting_feedback');
+  const on = ['queued','starting','running'].includes(s) || s === 'awaiting_feedback' && !forYou, wait = Math.floor((Date.now() - lastAt) / 1000);
+  const ago = wait < 60 ? `${wait} second${wait === 1 ? '' : 's'}` : `${Math.floor(wait / 60)} min ${wait % 60} s`;
+  $('waitName').textContent = view.query; $('waitName').classList.toggle('pulse', on && !ahead && misses < 2);
+  $('waitSays').textContent = ahead ? 'This job has not started. Another job needs you first.' : s === 'queued' ? 'Waiting for the job ahead to finish.' : on ? 'Getting started. This can take a minute.' : 'Nothing to show yet.';
+  $('waitOpen').hidden = !ahead; $('waitOpen').onclick = () => openJob(ahead.id);
+  $('working').hidden = !on; $('working').firstElementChild.hidden = !!ahead || misses > 1;
+  $('workingSays').textContent = !on ? '' : misses > 1 ? 'The app is not answering.' : ahead ? `Waiting for another job: "${ahead.query.slice(0, 60)}" needs you first.`
+    : s === 'queued' ? 'Waiting for the job ahead to finish.' : wait < 90 ? `NOCA is working. Last change ${ago} ago.` : `Still waiting. Nothing new for ${ago}. A busy computer can make steps slow.`;
+}
+setInterval(drawWorking, 1000);
 function drawQuestions(){
   // Redraw only when the questions change, so a half-typed answer is not lost.
   const key = JSON.stringify(view.questions); if (key === asked) return; asked = key;
+  if (toAnswer() && aim === 'new' && !$('query').value.trim()) setAim('this');
   $('questions').replaceChildren(...view.questions.map(q => {
     const box = el('div', null, 'ask'), row = el('div', null, 'row'), id = view.id;
     if (q.auto) return el('p', 'Auto-approving: ' + q.approvals.map(a => a.plain || [a.where, a.tool].filter(Boolean).join(': ')).join(', '), 'soft');
-    if (q.recovery) box.append(el('p', 'An action failed or was cut off, so NOCA needs to know how to go on. If you are not sure, press "Use a safe answer" and then "Send answer".'));
+    if (q.recovery) box.append(el('p', 'An action failed or was cut off, so NOCA needs to know how to go on. If you are not sure, press "Use a safe answer", then "Send answer" on the left.'));
     box.append(el('p', q.approvals.length ? 'NOCA wants to do this. Allow it?' : q.question));
-    const send = (button, extra) => act(button, 'Sending…', async () => { view = await api('/api/answer', {id, request:q.id, ...extra}); });
+    const send = (button, extra) => act(button, 'Sending…', async () => { view = await api('/api/answer', {id, request:q.id, ...extra}); said = ''; });
     if (q.approvals.length){
       const wants = el('div', null, 'wants'); wants.tabIndex = 0; box.append(wants);
       for (const a of q.approvals) wants.append(el('strong', a.plain || [a.where, a.tool].filter(Boolean).join(': ')), el('pre', JSON.stringify(a.args, null, 2)));
@@ -572,13 +614,12 @@ function drawQuestions(){
       yes.onclick = () => send(yes, {decision:'approve'}); no.onclick = () => send(no, {decision:'deny'});
       row.append(yes, no);
     } else {
-      const input = el('textarea'), go = el('button', 'Send answer', 'main');
-      input.setAttribute('aria-label', 'Your answer'); go.type = 'button';
-      go.onclick = () => send(go, {message: input.value});
-      box.append(input); row.append(go);
+      const go = el('button', 'Type an answer', 'main'); go.type = 'button';
+      go.onclick = () => { setAim('this'); $('query').focus(); };
+      row.append(go);
       if (q.recovery){
         const safe = el('button', 'Use a safe answer'); safe.type = 'button';
-        safe.onclick = () => { input.value = 'I have not checked what happened. Look at the current state first. Do not repeat an action that may already have worked. If it is safe to go on, continue with the original request. If not, stop and tell me the exact error.'; input.focus(); };
+        safe.onclick = () => { setAim('this'); $('query').value = 'I have not checked what happened. Look at the current state first. Do not repeat an action that may already have worked. If it is safe to go on, continue with the original request. If not, stop and tell me the exact error.'; $('query').focus(); };
         row.append(safe);
       }
     }
@@ -629,11 +670,15 @@ $('notify').onchange = async () => {
   if (on && (!('Notification' in window) || await Notification.requestPermission() !== 'granted')){ on = false; fail('Notifications are blocked for this page in your browser.'); }
   $('notify').checked = on; store('notify', on);
 };
-$('aim').onclick = e => { const b = e.target.closest('button'); if (b){ aim = b.dataset.aim; drawBox(); $('query').focus(); } };
+$('aim').onclick = e => { const b = e.target.closest('button'); if (b){ setAim(b.dataset.aim); $('query').focus(); } };
 $('runForm').onsubmit = e => {
   e.preventDefault(); const text = $('query').value.trim(), here = !!view && aim === 'this', done = here && DONE.includes(view.state);
-  if (!text) return fail(here ? 'Type what you want to tell NOCA first.' : 'Type what you want NOCA to do first.');
+  const q = here && toAnswer();
+  if (!text) return fail(q ? 'Type your answer first.' : here ? 'Type what you want to tell NOCA first.' : 'Type what you want NOCA to do first.');
   act($('runBtn'), here && !done ? 'Sending…' : 'Adding job…', async () => {
+    if (q){
+      view = await api('/api/answer', {id: view.id, request: q.id, message: text}); $('query').value = ''; said = 'Answer sent.'; return;
+    }
     if (here && !done){
       const was = view.state; view = await api('/api/control', {id: view.id, action:'correct', message: text});
       said = was === 'queued' ? 'Added to the request.' : was === 'paused' ? 'Sent. NOCA will use it when you press Resume.' : 'Sent. NOCA will change its plan at the next step.';
@@ -660,8 +705,8 @@ function desk(ask){
   deskLine = deskLine.then(async () => {
     try {
       const r = await api('/api/desk', ask); $('liveImg').src = 'data:image/jpeg;base64,' + r.image; $('liveImg').dataset.w = r.width; $('liveImg').dataset.h = r.height;
-      if ($('liveSays').textContent !== 'Live.') $('liveSays').textContent = 'Live.';
-    } catch (e) { $('liveSays').textContent = e.message; if (ask.do === 'look') await new Promise(r => setTimeout(r, 4000)); }
+      if ($('liveSays').textContent !== 'Live.') $('liveSays').textContent = 'Live.'; $('liveBar').hidden = true;
+    } catch (e) { $('liveSays').textContent = e.message; $('liveBar').hidden = false; if (ask.do === 'look') await new Promise(r => setTimeout(r, 4000)); }
     finally { deskBusy--; }
   });
   return deskLine;

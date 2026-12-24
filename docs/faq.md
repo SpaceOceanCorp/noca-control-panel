@@ -114,7 +114,7 @@ NOCA's desktop was stopped while its browser was open. Close the message with it
 
 ### It says "Recovery required"
 
-An action failed or was cut off, and NOCA doesn't know whether it took effect. Press **Use a safe answer**, read it, then press **Send answer**.
+An action failed or was cut off, and NOCA doesn't know whether it took effect. Press **Use a safe answer**, read it in the box on the left, then press **Send answer**.
 
 ### Websites do not open, or it says "Could not resolve host"
 
@@ -149,6 +149,8 @@ Check that its virtual machine is running, then press **Start**. On Windows, the
 NOCA v0.0.2 has a bug with WSL2 and Docker Desktop. [NVIDIA/NOCA#121](https://github.com/NVIDIA/NOCA/issues/121) has the cause and a patch.
 
 ### My job seems stuck
+
+A moving bar means NOCA is working, and the line under it says how long ago something last changed. No bar means it is paused, finished or waiting for you.
 
 Look for a question waiting for your answer. If there is none, check **Activity** for the last thing it did. You can tell NOCA something new, or stop the job.
 
