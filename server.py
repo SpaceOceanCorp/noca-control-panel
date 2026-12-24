@@ -5,13 +5,17 @@ Runs on Linux, macOS or WSL with only the Python standard library. It listens
 on 127.0.0.1 only. API keys are passed to NOCA's router and are never written
 to disk or logged by this app.
 """
+import base64
 import http.server
 import json
 import os
+import queue as queues
 import re
 import secrets
 import shutil
+import signal
 import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -171,8 +175,23 @@ def sandbox():
     return name
 
 
+def service_open(host, port, timeout=3.0):
+    """Like port_open, but a Windows port forward with nothing behind it does not count."""
+    context = ssl.create_default_context()
+    context.check_hostname, context.verify_mode = False, ssl.CERT_NONE  # only asks "is anyone there?"
+    try:
+        with socket.create_connection((host, port), timeout) as plain, context.wrap_socket(plain):
+            return True
+    except ssl.SSLEOFError:
+        return False
+    except ssl.SSLError:
+        return True  # something answered, but without TLS
+    except (OSError, OverflowError):
+        return False
+
+
 def desktop_open(info):
-    return bool(info["host"]) and all(port_open(info["host"], p) for p in VM_PORTS)
+    return bool(info["host"]) and all(service_open(info["host"], p) for p in VM_PORTS)
 
 
 def health(fresh=False):
@@ -220,11 +239,17 @@ def check_key(provider, key):
 def wake_desktop(info):
     name = CONFIG.get("multipass_vm")
     program = next((p for p in map(shutil.which, MULTIPASS) if p), None)
-    if not name or not program:
-        return
-    try:
-        subprocess.run([program, "start", name], capture_output=True, timeout=150, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired):
+    if name and program:
+        try:
+            subprocess.run([program, "start", name], capture_output=True, timeout=150, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    if info["vm"]:
+        try:
+            noca("vm", "services", "start", info["vm"], timeout=120)
+        except AppError:
+            pass  # the wait below decides whether the desktop is there
+    if not (name and program or info["vm"]):
         return
     for _ in range(20):
         if desktop_open(info):
@@ -278,12 +303,12 @@ def container():
     return names[0] if len(names) == 1 else None
 
 
-def in_container(*args, stdin=None):
+def in_container(*args, stdin=None, root=False):
     name = container()
     if not name:
         raise AppError("The NOCA sandbox is not running. Check that Docker is open.")
     try:
-        return subprocess.run(["docker", "exec", *(["-i"] if stdin else []), name, *args],
+        return subprocess.run(["docker", "exec", *(["-i"] if stdin else []), *(["-u", "0"] if root else []), name, *args],
                               capture_output=True, timeout=25, input=stdin or b"")
     except (OSError, subprocess.TimeoutExpired):
         raise AppError("The NOCA sandbox did not answer. Try again in a moment.") from None
@@ -296,6 +321,99 @@ def set_reply_limit():
     done = in_container("python3", "-", str(REPLY_LIMIT), stdin=(HERE / "reply_limit.py").read_bytes())
     if done.returncode:
         raise AppError("Could not prepare NOCA's settings for Claude.")
+
+
+def quick_approve(task_id, on):
+    """Let auto-approved clicks run at once. Returns False when only the slower way works; see quick_approve.py."""
+    try:
+        done = in_container("python3", "-", "on" if on else "off", task_id, root=True,
+                            stdin=(HERE / "quick_approve.py").read_bytes())
+    except AppError:
+        return False
+    return done.returncode == 0 and done.stdout.strip() == (b"on" if on else b"off")
+
+
+# ----------------------------------------------------------- The live desktop
+
+class Hands:
+    """Keeps one helper running in the sandbox that shows the desktop and passes on clicks; see hands.py."""
+
+    IDLE = 90
+
+    def __init__(self):
+        self.lock, self.process, self.lines, self.timer = threading.RLock(), None, None, None
+
+    def command(self):
+        gate = noca_json("gateway", "status")
+        name, server = gate.get("gateway"), gate.get("server")
+        found = sorted((Path.home() / ".noca" / "openshell").glob(f"v{gate.get('version')}/*/openshell"))
+        if not (name and server and found):
+            raise AppError("The live screen needs NOCA's gateway. Press Start under Settings.")
+        code = base64.b64encode((HERE / "hands.py").read_bytes()).decode()
+        return [str(found[0]), "--gateway", name, "--gateway-endpoint", server, "--workspace", "default",
+                "sandbox", "exec", "-n", sandbox(), "--no-tty", "--", "python3", "-c",
+                f"import base64;exec(base64.b64decode('{code}').decode())"]
+
+    def start(self):
+        lines = queues.Queue()
+        try:
+            process = subprocess.Popen(self.command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                       stderr=subprocess.DEVNULL, text=True)
+        except OSError:
+            raise AppError("The live screen could not start.") from None
+
+        def read():
+            for line in process.stdout:
+                lines.put(line)
+            lines.put(None)
+        threading.Thread(target=read, daemon=True).start()
+        self.process, self.lines = process, lines
+        if self.read(40).get("ready") is not True:
+            self.close()
+            raise AppError("The live screen could not start.")
+
+    def read(self, timeout):
+        try:
+            line = self.lines.get(timeout=timeout)
+            return json.loads(line) if line else {}
+        except (queues.Empty, ValueError):
+            return {}
+
+    def ask(self, request):
+        with self.lock:
+            if self.process is None or self.process.poll() is not None:
+                self.start()
+            try:
+                self.process.stdin.write(json.dumps(request) + "\n")
+                self.process.stdin.flush()
+            except OSError:
+                self.close()
+                raise AppError("The live screen was interrupted. Try again.") from None
+            reply = self.read(40)
+            if not reply:  # never pair a late answer with the next question
+                self.close()
+                raise AppError("NOCA's desktop did not answer. Try again.")
+            if self.timer:
+                self.timer.cancel()
+            self.timer = threading.Timer(self.IDLE, self.close)
+            self.timer.daemon = True
+            self.timer.start()
+        if "error" in reply:
+            raise AppError(str(reply["error"])[:300])
+        return reply
+
+    def close(self):
+        with self.lock:
+            process, self.process = self.process, None
+            if process:
+                try:
+                    process.stdin.close()
+                    process.wait(3)
+                except (OSError, subprocess.TimeoutExpired):
+                    process.kill()
+
+
+hands = Hands()
 
 
 # ----------------------------------------------------------------------- Jobs
@@ -332,7 +450,7 @@ class Watch:
 
     def get(self, task_id):
         with self.lock:
-            return dict(self.jobs.get(task_id) or {"auto": False, "limit": None, "note": "", "asks": False, "say": []})
+            return dict(self.jobs.get(task_id) or {"auto": False, "limit": None, "note": "", "asks": False, "say": [], "quick": 0})
 
     def set(self, task_id, **changes):
         with self.lock:
@@ -395,14 +513,26 @@ class Watch:
             if now["questions"]:  # the message replaces the open question, so NOCA can go on
                 noca("task", "start", sandbox(), f"--task-id={task_id}", timeout=120)
 
+    def quicken(self, task_id):
+        """Turn instant approval on, off, or renew it before it lapses."""
+        job, now = self.get(task_id), time.monotonic()
+        if job["auto"] and (not job["quick"] or now - job["quick"] > 60):
+            quick_approve(task_id, True)
+            self.set(task_id, quick=now)
+        elif not job["auto"] and job["quick"]:
+            quick_approve(task_id, False)
+            self.set(task_id, quick=0)
+
     def look_after(self, task_id, state):
         job = self.get(task_id)
         if job["limit"] and state in ("running", "awaiting_feedback"):
             if (activity.get(task_id)["cost"] or 0) >= job["limit"]:
                 self.set(task_id, auto=False, limit=None, note=f"This job reached your ${job['limit']:.2f} limit.")
+                self.quicken(task_id)
                 if state == "running":
                     noca("task", "pause", sandbox(), f"--task-id={task_id}", timeout=120)
                 return
+        self.quicken(task_id)
         if state != "awaiting_feedback":
             self.set_asks(task_id, False)
         elif job["auto"]:
@@ -487,6 +617,7 @@ class Queue:
             job["state"] = "starting"
         try:
             set_reply_limit()
+            watch.quicken(job["id"])
             args = ["task", "start", sandbox(), f"--task-id={job['id']}", f"--query={job['query']}"]
             if job["unattended"]:
                 args.append("--approve-tools")
@@ -853,6 +984,7 @@ def post_control(body):
         watch.set(task_id, note="")
     elif action == "auto":
         watch.set(task_id, auto=body.get("on") is True, note="")
+        watch.quicken(task_id)
     elif action == "correct":
         text = need_text(body, "message", 10000, "what you want to tell NOCA")
         if not queue.extend(task_id, text):
@@ -873,6 +1005,90 @@ def post_control(body):
     return task_view(task_id)
 
 
+KEY = re.compile(r"[a-z0-9]{1,12}|[-=\[\];',./\\`]")
+
+
+def post_desk(body):
+    """The live screen: look at it, or use the mouse and keyboard on it."""
+    kind = body.get("do")
+
+    def number(name, low, high):
+        value = body.get(name)
+        if type(value) is not int or not low <= value <= high:
+            raise AppError("That is not a place on the screen.")
+        return value
+    ask = {"do": kind}
+    if kind in ("click", "scroll"):
+        ask.update(x=number("x", 0, 20000), y=number("y", 0, 20000))
+    if kind == "click":
+        ask.update(button="right" if body.get("button") == "right" else "left", count=number("count", 1, 3))
+    elif kind == "scroll":
+        if body.get("direction") not in ("up", "down"):
+            raise AppError("That is not a direction.")
+        ask.update(direction=body["direction"], amount=number("amount", 1, 30))
+    elif kind == "type":
+        text = body.get("text")
+        if not isinstance(text, str) or not 0 < len(text) <= 4000:
+            raise AppError("Type or paste up to 4,000 characters at a time.")
+        ask["text"] = text
+    elif kind == "keys":
+        keys = body.get("keys")
+        if not isinstance(keys, list) or not 0 < len(keys) <= 4 or \
+                not all(isinstance(k, str) and KEY.fullmatch(k) for k in keys):
+            raise AppError("That key is not supported here.")
+        ask["keys"] = keys
+    elif kind != "look":
+        raise AppError("Unknown action.")
+    return hands.ask(ask)
+
+
+def quiet(work, *args, **more):
+    try:
+        work(*args, **more)
+        return True
+    except AppError:
+        return False
+
+
+def shut_down():
+    """Stop the job, close NOCA's browser properly and forget the key. Returns what could not be stopped."""
+    left = []
+    for job in queue.all():
+        queue.cancel(job["id"])
+    hands.close()
+    try:
+        info = setup.get(fresh=True)
+        busy = [t["task_id"] for t in noca_json("task", "list", sandbox()).get("tasks") or []
+                if t["state"] not in FINISHED]
+    except AppError:
+        info, busy = {"vm": None}, []
+    for task_id in busy:
+        watch.set(task_id, auto=False)
+        if not quiet(noca, "task", "stop", sandbox(), f"--task-id={task_id}", timeout=60):
+            left.append("a job")
+        quick_approve(task_id, False)
+    works = []
+
+    def end(name, *args):
+        if not quiet(noca, *args, timeout=100):
+            left.append(name)
+    if info["vm"]:  # stopping the services closes the browser, so it does not complain next time
+        works.append(threading.Thread(target=end, args=("the desktop", "vm", "services", "stop", info["vm"])))
+    if port_open("127.0.0.1", ROUTER_PORT):
+        works.append(threading.Thread(target=end, args=("the model connection", "router", "stop")))
+    for work in works:
+        work.start()
+    for work in works:
+        work.join()
+    return left
+
+
+def post_shutdown(_body):
+    left = shut_down()
+    threading.Timer(1.0, lambda: os.kill(os.getpid(), signal.SIGINT)).start()
+    return {"left": left}
+
+
 def post_delete(body):
     ids = body.get("ids")
     if not isinstance(ids, list) or not 0 < len(ids) <= 500:
@@ -884,7 +1100,8 @@ def post_delete(body):
 
 
 POSTS = {"/api/delete": post_delete, "/api/start": post_start, "/api/stop-router": post_stop_router, "/api/run": post_run,
-         "/api/answer": post_answer, "/api/control": post_control}
+         "/api/answer": post_answer, "/api/control": post_control,
+         "/api/desk": post_desk, "/api/shutdown": post_shutdown}
 GETS = {"/api/health": health, "/api/tasks": task_list}
 JOB_GETS = {"task": task_view, "activity": activity.get, "shots": screenshots}
 
@@ -1008,13 +1225,13 @@ def main():
     threading.Thread(target=queue.run, daemon=True).start()
     threading.Thread(target=watch.run, daemon=True).start()
     print(f"NOCA Control Panel is running at http://localhost:{PORT}/\n"
-          "Keep this window open; close it to quit the app.", flush=True)
+          "Keep this window open. To stop everything, press Shut down on the page.", flush=True)
     if show:
         threading.Timer(0.5, open_page).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        pass
+        hands.close()
 
 
 if __name__ == "__main__":

@@ -57,6 +57,12 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border:1px 
 .request{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;color:var(--soft)}
 .head{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .head h2{margin-right:auto}
+#liveBox,#deskSlot{display:flex;min-height:0}
+#liveBox[hidden]{display:none}
+#desk{display:flex;flex-direction:column;gap:8px;flex:1;min-width:0;min-height:0}
+#live{flex:1;min-height:150px;display:flex;justify-content:center;align-items:flex-start;border-radius:6px;cursor:default}
+#live img{display:block;max-width:100%;max-height:100%;object-fit:contain;user-select:none}
+#live:focus{outline:3px solid var(--accent);outline-offset:2px}
 .tabs{display:flex;gap:2px;border-bottom:1px solid var(--line)}
 .tabs button{border:0;border-bottom:3px solid transparent;border-radius:6px 6px 0 0;color:var(--soft)}
 .tabs button[aria-pressed=true]{border-bottom-color:var(--accent);color:var(--ink)}
@@ -100,7 +106,9 @@ ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 
   <span id="overall" class="pill" role="status">Checking…</span>
   <span class="soft byline push">Not an NVIDIA product</span>
   <button id="help" type="button" aria-expanded="false" aria-controls="helpBox">Help</button>
+  <button id="desktop" type="button" aria-expanded="false" aria-controls="deskPanel">Desktop</button>
   <button id="settings" type="button" aria-expanded="false" aria-controls="setup">Settings</button>
+  <button id="shutdown" type="button">Shut down</button>
 </header>
 <p id="error" class="msg" role="alert" hidden></p>
 <main>
@@ -159,6 +167,14 @@ ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 
     </div>
   </section>
 
+  <section id="deskPanel" class="card" hidden aria-labelledby="deskTitle">
+    <div class="head"><h2 id="deskTitle">NOCA's desktop</h2><button type="button" id="deskClose">Close</button></div>
+    <div id="deskSlot" class="grow"><div id="desk">
+      <div id="live" tabindex="0" role="application" aria-label="NOCA's desktop. Click, scroll and type here."><img id="liveImg" alt="" draggable="false"></div>
+      <p class="soft"><span id="liveSays" role="status">Connecting…</span> Click on the picture, then type. Your clicks and typing go straight to this desktop, not to the model, but NOCA's screenshots can show the result.</p>
+    </div></div>
+  </section>
+
   <section id="setup" class="card" hidden aria-labelledby="setupTitle">
     <div class="head"><h2 id="setupTitle">Start NOCA</h2><button type="button" id="setupClose">Close</button></div>
     <div class="grow card-body">
@@ -208,11 +224,13 @@ ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 
     <p id="jobNote" class="note" hidden></p>
     <div id="questions"></div>
     <div class="tabs" id="tabs" role="group" aria-label="Job details">
+      <button type="button" data-tab="live">Live screen</button>
       <button type="button" data-tab="answer">Answer</button>
       <button type="button" data-tab="screen">Screenshots</button>
       <button type="button" data-tab="steps">Steps</button>
       <button type="button" data-tab="activity">Activity</button>
     </div>
+    <div id="liveBox" class="grow"></div>
     <div id="answerBox" class="grow" tabindex="0" aria-label="Answer"><p id="answer" class="answer"></p></div>
     <div id="screenBox" class="grow"><img id="screen" alt="Screenshot NOCA took of its desktop">
       <div class="row"><button type="button" id="prev">Previous</button><button type="button" id="next">Next</button><span id="shotAt" class="soft" role="status"></span></div></div>
@@ -251,7 +269,7 @@ const EXAMPLES = [
 ];
 let current = null, view = null, state = null, settingsOpen = false, busy = false, asked = '', shotUrl = null, misses = 0;
 const picked = new Set();
-let said = '', helpOpen = false, down = 0, tab = '';
+let deskOpen = false, off = false, said = '', helpOpen = false, down = 0, tab = '';
 let jobs = null, shots = [], shotIndex = -1, shotShown = '', activity = null, keyNames = null;
 
 function el(tag, text, cls){ const n = document.createElement(tag); if (text != null) n.textContent = text; if (cls) n.className = cls; return n; }
@@ -279,7 +297,7 @@ async function act(button, label, work){
   busy = true; fail('');
   const old = button.textContent; button.textContent = label; button.disabled = true;
   try { await work(); } catch (e) { fail(e.message); }
-  button.textContent = old; button.disabled = false; busy = false; drawHealth(); drawJobs(); drawJob();
+  button.textContent = old; button.disabled = false; busy = false; if (off) return; drawHealth(); drawJobs(); drawJob();
 }
 
 function drawHealth(){
@@ -305,19 +323,21 @@ function drawHealth(){
 // The middle column shows one thing at a time: help, settings, the open job, or a hint.
 function drawPanels(){
   // A single failed check does not cover up an open job; NOCA can be slow to answer on a busy computer.
-  const setup = !!state && !state.ready && (down > 1 || !view), show = helpOpen ? 'helpBox' : setup || settingsOpen ? 'setup' : view ? 'job' : 'blank';
-  for (const id of ['helpBox','setup','job','blank']) $(id).hidden = id !== show;
+  const setup = !!state && !state.ready && (down > 1 || !view), show = helpOpen ? 'helpBox' : setup || settingsOpen ? 'setup' : deskOpen ? 'deskPanel' : view ? 'job' : 'blank';
+  for (const id of ['helpBox','setup','deskPanel','job','blank']) $(id).hidden = id !== show;
   $('setupClose').hidden = setup;
   $('help').setAttribute('aria-expanded', String(show === 'helpBox'));
   $('settings').setAttribute('aria-expanded', String(show === 'setup'));
+  $('desktop').setAttribute('aria-expanded', String(show === 'deskPanel')); $('desktop').disabled = !state?.desktop;
+  const slot = $(show === 'deskPanel' ? 'deskSlot' : 'liveBox'); if ($('desk').parentNode !== slot) slot.append($('desk'));
 }
 function drawTabs(){
   if (!view) return;
-  const have = {answer: !!view.answer, screen: shots.length > 0, steps: view.steps.length > 0, activity: !!activity?.lines.length};
-  const order = DONE.includes(view.state) ? ['answer','steps','screen','activity'] : ['screen','steps','activity','answer'];
+  const have = {live: !!state?.ready && !DONE.includes(view.state) && view.state !== 'queued', answer: !!view.answer, screen: shots.length > 0, steps: view.steps.length > 0, activity: !!activity?.lines.length};
+  const order = DONE.includes(view.state) ? ['answer','steps','screen','activity'] : ['live','screen','steps','activity','answer'];
   const show = have[tab] ? tab : order.find(x => have[x]);
   for (const b of $('tabs').children){ b.disabled = !have[b.dataset.tab]; b.setAttribute('aria-pressed', String(b.dataset.tab === show)); }
-  for (const [name, id] of [['answer','answerBox'],['screen','screenBox'],['steps','stepsBox'],['activity','activity']]) $(id).hidden = name !== show;
+  for (const [name, id] of [['live','liveBox'],['answer','answerBox'],['screen','screenBox'],['steps','stepsBox'],['activity','activity']]) $(id).hidden = name !== show;
   $('nothing').hidden = !!show;
 }
 function drawKeys(){
@@ -399,7 +419,7 @@ function drawSave(){ $('save').textContent = stored('saved', []).includes($('que
 function fill(text){ $('query').value = text; $('query').focus(); drawSave(); }
 
 async function openJob(id){
-  current = id; view = null; asked = ''; shots = []; shotIndex = -1; shotShown = ''; activity = null; tab = ''; helpOpen = settingsOpen = false; $('activity').replaceChildren(); $('correct').value = ''; said = '';
+  current = id; view = null; asked = ''; shots = []; shotIndex = -1; shotShown = ''; activity = null; tab = ''; deskOpen = helpOpen = settingsOpen = false; $('activity').replaceChildren(); $('correct').value = ''; said = '';
   for (const b of $('jobs').querySelectorAll('button')) b.setAttribute('aria-current', String(b.dataset.job === id));
   await loadJob();
 }
@@ -572,6 +592,52 @@ function followUp(text){
   return `${text}\n\nThis is a follow-up to an earlier job. Use the details below only as background, and do not repeat finished work unless it is needed.\n\nEarlier request:\n${short(view.query, 3000)}\n\nEarlier result:\n${short(view.answer || 'None.', 5000)}`;
 }
 function runOptions(){ return {limit: $('limit').value ? Number($('limit').value) : null, auto: $('auto').checked ? ($('autoAll').checked ? 'all' : 'some') : 'off'}; }
+// The live desktop. Requests go one at a time, so keys and clicks arrive in the order you made them.
+let deskLine = Promise.resolve(), deskBusy = 0, typed = '', typeTimer = 0, clickTimer = 0, wheel = 0, wheelTimer = 0;
+const KEYS = {Enter:'enter', Backspace:'backspace', Delete:'delete', Escape:'escape', ArrowUp:'up', ArrowDown:'down', ArrowLeft:'left', ArrowRight:'right', Home:'home', End:'end', PageUp:'pageup', PageDown:'pagedown'};
+const deskShown = () => !off && !document.hidden && $('live').offsetParent !== null;
+function desk(ask){
+  deskBusy++;
+  deskLine = deskLine.then(async () => {
+    try {
+      const r = await api('/api/desk', ask); $('liveImg').src = 'data:image/jpeg;base64,' + r.image; $('liveImg').dataset.w = r.width; $('liveImg').dataset.h = r.height;
+      if ($('liveSays').textContent !== 'Live.') $('liveSays').textContent = 'Live.';
+    } catch (e) { $('liveSays').textContent = e.message; if (ask.do === 'look') await new Promise(r => setTimeout(r, 4000)); }
+    finally { deskBusy--; }
+  });
+  return deskLine;
+}
+function spot(e){
+  const img = $('liveImg'), box = img.getBoundingClientRect(), w = +img.dataset.w, h = +img.dataset.h;
+  if (!w || e.clientX < box.left || e.clientX >= box.right || e.clientY < box.top || e.clientY >= box.bottom) return null;
+  return {x: Math.floor((e.clientX - box.left) / box.width * w), y: Math.floor((e.clientY - box.top) / box.height * h)};
+}
+function sendTyped(){ clearTimeout(typeTimer); if (typed){ desk({do:'type', text: typed}); typed = ''; } }
+$('live').onclick = e => { const at = spot(e); if (!at) return; sendTyped(); clearTimeout(clickTimer); const count = Math.min(e.detail || 1, 3);
+  clickTimer = setTimeout(() => desk({do:'click', ...at, button:'left', count}), 220); };
+$('live').oncontextmenu = e => { e.preventDefault(); const at = spot(e); if (at){ sendTyped(); desk({do:'click', ...at, button:'right', count: 1}); } };
+$('live').addEventListener('wheel', e => { const at = spot(e); if (!at) return; e.preventDefault(); wheel += e.deltaY; clearTimeout(wheelTimer);
+  wheelTimer = setTimeout(() => { const n = Math.min(30, Math.max(1, Math.round(Math.abs(wheel) / 40))); if (wheel) desk({do:'scroll', ...at, direction: wheel > 0 ? 'down' : 'up', amount: n}); wheel = 0; }, 150); }, {passive: false});
+$('live').onkeydown = e => {
+  if (e.isComposing || e.key === 'Tab') return;  // Tab still moves around this page
+  const plain = e.key.length === 1, combo = (e.ctrlKey || e.altKey) && !e.getModifierState('AltGraph');
+  if (combo && plain && e.key.toLowerCase() === 'v' && !e.altKey) return;  // handled by paste
+  if (plain && !combo){ e.preventDefault(); typed += e.key; clearTimeout(typeTimer); typeTimer = setTimeout(sendTyped, 250); return; }
+  const key = KEYS[e.key] || (combo && plain ? e.key.toLowerCase() : ''); if (!key) return;
+  e.preventDefault(); sendTyped(); desk({do:'keys', keys: [...(e.ctrlKey ? ['ctrl'] : []), ...(e.altKey ? ['alt'] : []), ...(e.shiftKey ? ['shift'] : []), key]});
+};
+$('live').onpaste = e => { e.preventDefault(); const text = e.clipboardData.getData('text/plain').slice(0, 4000); if (text){ sendTyped(); desk({do:'type', text}); } };
+setInterval(() => { if (state?.desktop && deskShown() && !deskBusy) desk({do:'look'}); }, 700);
+$('desktop').onclick = () => { deskOpen = !(deskOpen && !$('deskPanel').hidden); helpOpen = settingsOpen = false; drawPanels(); };
+$('deskClose').onclick = () => { deskOpen = false; drawPanels(); };
+$('shutdown').onclick = () => {
+  if (!confirm("Shut down NOCA?\n\nThis stops any running job, closes NOCA's browser, disconnects your key and quits this app. Finished jobs are kept.")) return;
+  act($('shutdown'), 'Shutting down…', async () => {
+    const r = await api('/api/shutdown', {}); off = true;
+    document.querySelector('main').replaceChildren(el('p', r.left.length ? `The app has closed, but it could not stop ${r.left.join(' or ')}. You can close this window.` : 'NOCA is shut down. You can close this window.', 'card'));
+    $('overall').textContent = 'Off'; $('overall').className = 'pill'; for (const b of document.querySelectorAll('header button')) b.hidden = true; window.close();
+  });
+};
 $('correctForm').onsubmit = e => { e.preventDefault(); const text = $('correct').value.trim(), done = DONE.includes(view.state); if (!text) return fail('Type what you want to tell NOCA first.');
   act($('correctBtn'), 'Sending…', async () => {
     if (done){ const r = await api('/api/run', {query: followUp(text), ...runOptions()}); $('autoAll').checked = false; await openJob(r.id); loadJobs(); return; }
@@ -580,6 +646,7 @@ $('correctForm').onsubmit = e => { e.preventDefault(); const text = $('correct')
   }); };
 
 async function tick(){
+  if (off) return;
   if (!document.hidden && !busy){
     await Promise.all([loadHealth(), view && !DONE.includes(view.state) ? loadJob() : null]);
   }
@@ -588,7 +655,7 @@ async function tick(){
 }
 $('notify').checked = wantsNotice(); drawSaved();
 $('auto').checked = stored('auto', false) === true; $('limit').value = stored('limit', '2'); drawAuto();
-tick(); setInterval(() => { if (!document.hidden) loadJobs(); }, 30000);
+tick(); setInterval(() => { if (!off && !document.hidden) loadJobs(); }, 30000);
 </script>
 </body>
 </html>

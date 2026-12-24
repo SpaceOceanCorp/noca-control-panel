@@ -13,6 +13,8 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import hands  # noqa: E402
+import quick_approve  # noqa: E402
 import reply_limit  # noqa: E402
 import server  # noqa: E402
 
@@ -51,13 +53,18 @@ class FakeNoca:
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self.noca = FakeNoca()
+        self.noca, self.marks = FakeNoca(), []
         for name, value in {"noca": self.noca.run, "noca_json": self.noca.json, "sandbox": lambda: "box",
                             "set_reply_limit": lambda: None, "queue": server.Queue(), "watch": server.Watch(),
-                            "activity": server.Activity()}.items():
+                            "activity": server.Activity(), "quick_approve": self.quick}.items():
             patch = mock.patch.object(server, name, value)
             patch.start()
             self.addCleanup(patch.stop)
+
+
+    def quick(self, task_id, on):
+        self.marks.append((task_id, on))
+        return True
 
 
 class QueueTests(Base):
@@ -307,6 +314,101 @@ class MessageTests(Base):
         view = server.post_control({"id": job, "action": "correct", "message": "and the blog"})
         self.assertEqual(view["query"], "check the site\n\nand the blog")
         self.assertEqual(self.noca.calls, [])
+
+
+class QuickApproveTests(Base):
+    SOURCE = "import os\n\n\ndef read_only_call(tool, args):\n    return False\n\n\n" + quick_approve.START + '    """Doc."""\n' + quick_approve.END
+
+    def test_patch_covers_only_browser_and_desktop_for_a_marked_job(self):
+        text = quick_approve.patched(self.SOURCE)
+        self.assertEqual(quick_approve.patched(text), text)
+        with tempfile.TemporaryDirectory() as folder:
+            space = {}
+            exec(text.replace(quick_approve.MARKS, folder), space)
+            (Path(folder) / "job-1").touch()
+            ask = space["needs_approval"]
+            real = quick_approve.os.stat
+            as_root = lambda path: mock.Mock(st_uid=0, st_mtime=real(path).st_mtime)  # noqa: E731
+            with mock.patch.object(quick_approve.os, "stat", as_root):
+                for line, waits in ((["--task-id=job-1"], False), (["--task-id", "job-1"], False),
+                                    (["--task-id=job-2"], True), (["--task-id=../job-1"], True), ([], True)):
+                    with mock.patch.object(sys, "argv", ["x", *line]):
+                        self.assertEqual(ask("computer_action", {}), waits)
+                        self.assertEqual(ask("browser", {}), waits)
+                        self.assertTrue(ask("terminal", {}))
+                        self.assertTrue(ask("transfer_artifact", {}))
+
+    def test_unknown_noca_version_is_left_alone(self):
+        self.assertIsNone(quick_approve.patched("def needs_approval(tool):\n    return True\n"))
+        self.assertIsNone(quick_approve.patched(self.SOURCE + quick_approve.END))
+
+    def test_marked_before_the_job_starts_and_cleared_when_unticked(self):
+        with mock.patch.object(server, "health", lambda: {"ready": True}):
+            job = server.post_run({"query": "x", "auto": "some"})["id"]
+        server.queue.step()
+        self.assertEqual(self.marks, [(job, True)])
+        server.watch.step()
+        self.assertEqual(self.marks, [(job, True)])
+        server.post_control({"id": job, "action": "auto", "on": False})
+        self.assertEqual(self.marks[-1], (job, False))
+
+    def test_ordinary_job_is_never_marked(self):
+        with mock.patch.object(server, "health", lambda: {"ready": True}):
+            server.post_run({"query": "x", "auto": "off", "limit": 5})
+        server.queue.step()
+        server.watch.step()
+        self.assertEqual(self.marks, [])
+
+
+class DeskTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.sent = []
+        patch = mock.patch.object(server.hands, "ask", lambda ask: self.sent.append(ask) or {"image": ""})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_good_requests_become_actions(self):
+        for body in ({"do": "click", "x": 5, "y": 6, "button": "left", "count": 2},
+                     {"do": "scroll", "x": 5, "y": 6, "direction": "down", "amount": 3},
+                     {"do": "type", "text": "hi"}, {"do": "keys", "keys": ["ctrl", "l"]}):
+            server.post_desk(body)
+            self.assertEqual(self.sent[-1], body)
+            self.assertIn("action", hands.action(body)[0])
+        self.assertEqual([hands.action(b)[1] for b in self.sent], [False, False, True, True])
+
+    def test_bad_requests_are_refused(self):
+        for body in ({}, {"do": "click", "x": -1, "y": 0, "count": 1}, {"do": "click", "x": 1.5, "y": 0, "count": 1},
+                     {"do": "type", "text": ""}, {"do": "type", "text": "x" * 4001}, {"do": "keys", "keys": ["a b"]},
+                     {"do": "keys", "keys": []}, {"do": "scroll", "x": 1, "y": 1, "direction": "in", "amount": 1},
+                     {"do": "look", "x": 1, "debug": 1}):
+            if body.get("do") == "look":
+                server.post_desk(body)
+                self.assertEqual(self.sent, [{"do": "look"}])
+            else:
+                with self.assertRaises(server.AppError):
+                    server.post_desk(body)
+
+
+class ShutdownTests(Base):
+    def test_stops_jobs_browser_and_key(self):
+        self.noca.tasks = {"a": {"task_id": "a", "state": "running"}, "b": {"task_id": "b", "state": "completed"}}
+        waiting = server.queue.add("later", False)
+        with mock.patch.object(server.setup, "get", lambda fresh=False: SETUP), \
+                mock.patch.object(server, "port_open", lambda *a: True):
+            self.assertEqual(server.shut_down(), [])
+        self.assertEqual(server.queue.find(waiting)["state"], "stopped")
+        self.assertIn(("task", "stop", "box", "--task-id=a"), self.noca.calls)
+        self.assertNotIn(("task", "stop", "box", "--task-id=b"), self.noca.calls)
+        self.assertIn(("vm", "services", "stop", "desk"), self.noca.calls)
+        self.assertIn(("router", "stop"), self.noca.calls)
+
+    def test_says_what_it_could_not_stop(self):
+        def broken(*args, **more):
+            raise server.AppError("no")
+        with mock.patch.object(server.setup, "get", lambda fresh=False: SETUP), \
+                mock.patch.object(server, "noca", broken), mock.patch.object(server, "port_open", lambda *a: False):
+            self.assertEqual(server.shut_down(), ["the desktop"])
 
 
 class DeleteTests(Base):
