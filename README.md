@@ -68,7 +68,7 @@ The app finds your sandbox and virtual machine by itself. To change something, c
 
 - **Your API key:** the app passes it to NOCA's router and never saves or logs it. For Anthropic, it first checks the key with a free request.
 - **Local only:** the page listens on `127.0.0.1` and refuses requests from other sites.
-- **Your data:** NOCA sends screenshots of its virtual machine to your model provider. Keep private files off that machine.
+- **Your data:** do not type passwords, codes, card numbers or private information. Everything you type, and NOCA's screenshots, go to your model provider, and copies are kept. See [where your information goes](docs/faq.md#what-leaves-my-computer). Keep private files off that machine.
 - **Approvals:** NOCA decides which actions need approval. **Auto-approve browser and desktop actions** answers those for you, and your choice is remembered. It can click, type and submit forms without asking, so say in your request what it must not do. Terminal commands have their own box, which clears after each job.
 - **Cost limit:** this is an estimate, checked every few seconds while the app is open. A job can go a little over it. Set a spending limit with your provider too.
 - **Queue:** waiting jobs are kept in memory, so closing the app drops them. A job that has already started keeps running in NOCA.

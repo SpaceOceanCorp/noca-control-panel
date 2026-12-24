@@ -40,7 +40,7 @@ Only if you run a few jobs. At $0.17 to $0.51 a job, a $20 monthly plan costs th
 
 ### Can I set a spending limit?
 
-Yes, for each job. Fill in **Pause the job if its estimated cost reaches**. The app must stay open for this to work, it only knows the prices of some models, and a job can go a little over. Your provider's own spending limit is the safer backstop.
+Yes, for each job. Fill in **Pause the job at about $**. The app must stay open for this to work, it only knows the prices of some models, and a job can go a little over. Your provider's own spending limit is the safer backstop.
 
 ### Does a Claude subscription cover it?
 
@@ -58,7 +58,24 @@ It works on the virtual machine you linked to it, not on your main desktop. It c
 
 ### What leaves my computer?
 
-Your requests, NOCA's screenshots and the output of its commands go to your model provider. NOCA also visits any websites the job needs.
+Everything a job uses, so choose what you type with care:
+
+| Where it goes | What it gets |
+|---|---|
+| Your model provider, such as Anthropic | Your requests, corrections and answers, NOCA's screenshots and the output of its commands. It may keep copies under its own rules |
+| Websites the job visits | Anything NOCA types into them |
+
+Copies also stay on your computer:
+
+| Where it is kept | What is kept |
+|---|---|
+| NOCA's sandbox | A text record of every job. Deleting a job in the app removes its screenshots, not this record |
+| The app's browser storage | Requests you save |
+| Your downloads folder | Reports you save |
+
+### Can I give it a password or other sensitive information?
+
+No. Do not type passwords, one-time codes, API keys, card numbers or private information into a request, a correction or an answer. It would go to your model provider, and copies would be kept in the places listed above. Your model key belongs only in **Settings**.
 
 ### Will it ask before doing things?
 

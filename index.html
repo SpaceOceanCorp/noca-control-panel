@@ -11,82 +11,155 @@
 @media (prefers-color-scheme:dark){:root{--bg:#121716;--card:#1b2220;--ink:#e8eeec;--soft:#a0adaa;--line:#323c39;--accent:#6fcdb8;--on:#0c1f1a;--warn:#f0bd6a;--warnbg:#332816;--bad:#ff9d94;--badbg:#3a1f1d;--good:#7fd3a4}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,sans-serif}
-header{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;padding:14px 24px;background:var(--card);border-bottom:1px solid var(--line)}
-h1{font-size:20px;margin:0}
-h2{font-size:17px;margin:0 0 10px}
-main{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:20px;max-width:1160px;margin:0 auto;padding:20px 24px 48px}
-.stack{display:grid;gap:20px;align-content:start;min-width:0}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px 20px;min-width:0}
+html,body{height:100%}
+body{margin:0;display:flex;flex-direction:column;height:100dvh;overflow:hidden;background:var(--bg);color:var(--ink);font:15px/1.45 "Segoe UI",system-ui,sans-serif}
+header{display:flex;gap:8px 16px;align-items:center;padding:8px 16px;background:var(--card);border-bottom:1px solid var(--line)}
+h1{font-size:18px;margin:0}
+h2{font-size:17px;margin:0}
+h3{font-size:15px;margin:0 0 6px}
+p{margin:0}
+a{color:var(--accent)}
+/* The whole app fits in the window: three columns, and only long text scrolls inside its own box. */
+main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(300px,23fr) minmax(0,54fr) minmax(220px,17fr);grid-template-rows:minmax(0,1fr);gap:12px;padding:12px 16px}
+.card{display:flex;flex-direction:column;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;min-width:0;min-height:0}
+.grow{flex:1;min-height:0;overflow:auto}
+#error{margin:10px 16px 0}
 .pill{font-size:14px;font-weight:600;color:var(--soft)}
 .pill.good{color:var(--good)}.pill.bad{color:var(--bad)}
 .push{margin-left:auto}
-label{display:block;font-weight:600;margin-bottom:6px}
-input[type=password],input[type=text],textarea{width:100%;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--soft);border-radius:7px;padding:10px 12px}
-textarea{min-height:104px;resize:vertical}
-button{font:inherit;font-weight:600;border-radius:7px;border:1px solid var(--soft);background:transparent;color:inherit;padding:8px 16px;min-height:42px;cursor:pointer}
+label{display:block;font-weight:600}
+input[type=password],input[type=text],textarea,select,input[type=number]{width:100%;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--soft);border-radius:7px;padding:7px 10px;min-height:36px}
+textarea{resize:none}
+input[type=number]{width:84px}
+button{font:inherit;font-weight:600;border-radius:7px;border:1px solid var(--soft);background:transparent;color:inherit;padding:5px 12px;min-height:36px;cursor:pointer}
 button.main{background:var(--accent);border-color:var(--accent);color:var(--on)}
-button:disabled{opacity:.55;cursor:default}
-:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
-.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px}
-.soft{color:var(--soft);font-size:14.5px}
-p{margin:0 0 10px}
-a{color:var(--accent)}
-.check{display:flex;gap:9px;align-items:flex-start;font-weight:400;margin:12px 0 0}
-.check input{width:18px;height:18px;margin:3px 0 0;accent-color:var(--accent);flex:none}
-.msg{border-radius:8px;padding:11px 14px;background:var(--badbg);color:var(--bad);margin:0}
-.ask{border:2px solid var(--warn);background:var(--warnbg);border-radius:9px;padding:14px 16px;margin:14px 0}
-pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:10px;margin:6px 0 0;font:14px/1.45 Consolas,monospace;max-height:260px;overflow:auto}
-.answer{white-space:pre-wrap;overflow-wrap:anywhere;font-size:17px;margin:0}
-.request{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--soft);max-height:130px;overflow:auto}
-ol.steps{margin:0;padding-left:24px;display:grid;gap:9px}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--accent);outline-offset:1px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.soft{color:var(--soft);font-size:14px}
+.check{display:flex;gap:9px;align-items:flex-start;font-weight:400}
+.check input{width:18px;height:18px;margin:2px 0 0;accent-color:var(--accent);flex:none}
+.indent{margin-left:27px}
+.warn strong{color:var(--warn)}
+button.link{border:0;padding:0;min-height:0;color:var(--accent);text-decoration:underline;font-weight:400}
+.limit{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-weight:400}
+.msg{border-radius:8px;padding:8px 14px;background:var(--badbg);color:var(--bad)}
+.note{border-radius:8px;padding:8px 14px;background:var(--warnbg);color:var(--warn)}
+.ask{display:grid;gap:8px;border:2px solid var(--warn);background:var(--warnbg);border-radius:9px;padding:10px 14px}
+.wants{display:grid;gap:6px;max-height:22vh;overflow:auto}
+.ask textarea{min-height:64px}
+#questions:empty{display:none}
+#questions{display:grid;gap:8px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:8px;margin:0;font:13px/1.4 Consolas,monospace}
+#runForm{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px}
+#query{flex:1;min-height:70px}
+#runBtn{flex:1}
+.request{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;color:var(--soft)}
+.head{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.head h2{margin-right:auto}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line)}
+.tabs button{border:0;border-bottom:3px solid transparent;border-radius:6px 6px 0 0;color:var(--soft)}
+.tabs button[aria-pressed=true]{border-bottom-color:var(--accent);color:var(--ink)}
+.answer{white-space:pre-wrap;overflow-wrap:anywhere;font-size:16px}
+ol.steps{margin:0 0 14px;padding-left:24px;display:grid;gap:8px}
 ol.steps div{overflow-wrap:anywhere}
-.jobs{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
-.jobs button{text-align:left;font-weight:400;padding:9px 11px;border-color:var(--line);width:100%}
+#screenBox{display:flex;flex-direction:column;gap:8px;overflow:hidden}
+#screen{flex:1;min-height:0;width:100%;object-fit:contain;object-position:left top}
+.activity{margin:0;padding:0;list-style:none;display:grid;align-content:start;gap:5px;font-size:14px}
+.activity li{display:grid;grid-template-columns:92px minmax(0,1fr);gap:10px;overflow-wrap:anywhere}
+.activity time{color:var(--soft);font-variant-numeric:tabular-nums}
+.correct{display:flex;gap:8px}.correct button{flex:none}
+ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 20px}
+#keyForm{display:grid;gap:10px}
+.card-body{display:grid;align-content:start;gap:12px;padding:3px}
+.help{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px 28px;align-content:start}
+.help ul{margin:0;padding-left:20px;display:grid;gap:5px}
+#deleteAll{width:100%}
+.jobs{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;align-content:start;padding:3px}
+.jobs button{text-align:left;font-weight:400;padding:5px 9px;border-color:var(--line);width:100%}
 .jobs button[aria-current=true]{border-color:var(--accent);box-shadow:inset 3px 0 0 var(--accent)}
 .jobs span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-section.part{margin-top:18px}
-section.part h3{font-size:15px;margin:0 0 8px}
-#screen{display:block;width:100%;border:1px solid var(--line);border-radius:8px}
-ul.parts{list-style:none;margin:0 0 14px;padding:0;display:flex;flex-wrap:wrap;gap:4px 20px}
-select,input[type=number]{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--soft);border-radius:7px;padding:8px 10px;min-height:42px;max-width:100%}
-input[type=number]{width:100px}
-.indent{margin-left:27px}
-.limit{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-weight:400;margin:12px 0 0}
-details summary{cursor:pointer;font-weight:600}
-details{margin-bottom:8px}
-details ul{margin:10px 0 0;padding-left:22px;display:grid;gap:6px}
-.note{border-radius:8px;padding:10px 14px;background:var(--warnbg);color:var(--warn);margin:12px 0 0}
-.activity{max-height:300px;overflow:auto;margin:0;padding:0;list-style:none;display:grid;gap:6px;font-size:14.5px}
-.activity li{display:grid;grid-template-columns:96px minmax(0,1fr);gap:10px;overflow-wrap:anywhere}
-.activity time{color:var(--soft);font-variant-numeric:tabular-nums}
-#saved{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
-#saved span{display:inline-flex;max-width:100%}
-#saved button{font-weight:400;font-size:14.5px;min-height:36px;padding:5px 11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:250px}
-#saved button:first-child{border-radius:7px 0 0 7px}#saved button:last-child{border-radius:0 7px 7px 0;border-left:0}
-#runHelp{margin-top:12px}
-#find{margin-bottom:10px}
-#deleteAll{width:100%;margin-bottom:10px}
-.pick{display:grid;grid-template-columns:28px minmax(0,1fr);align-items:center}
-.pick label{display:flex;align-items:center;align-self:stretch;margin:0;cursor:pointer}
+.pick{display:grid;grid-template-columns:26px minmax(0,1fr);align-items:center}
+.pick label{display:flex;align-items:center;align-self:stretch;cursor:pointer}
 .pick input{width:18px;height:18px;margin:0;accent-color:var(--accent)}
-#jobs{max-height:70vh;overflow:auto;padding:3px}
-footer{max-width:1160px;margin:0 auto;padding:0 24px 28px}
-@media (max-width:820px){main{grid-template-columns:minmax(0,1fr);padding:16px}header{padding:12px 16px}}
+/* Phones and very small windows cannot hold three columns, so there the page scrolls as usual. */
+@media (max-width:1099px),(max-height:639px){
+  body{height:auto;overflow:visible}
+  main{grid-template-columns:minmax(0,1fr);grid-template-rows:none}
+  .card{min-height:auto}
+  #query{min-height:110px}
+  .grow{max-height:70vh}
+}
+@media (max-width:520px){.byline{display:none}}
 </style>
 </head>
 <body>
 <header>
   <h1>NOCA Control Panel</h1>
   <span id="overall" class="pill" role="status">Checking…</span>
-  <button id="settings" class="push" type="button" aria-expanded="false" aria-controls="setup">Settings</button>
+  <span class="soft byline push">Not an NVIDIA product</span>
+  <button id="help" type="button" aria-expanded="false" aria-controls="helpBox">Help</button>
+  <button id="settings" type="button" aria-expanded="false" aria-controls="setup">Settings</button>
 </header>
+<p id="error" class="msg" role="alert" hidden></p>
 <main>
-  <div class="stack">
-    <p id="error" class="msg" role="alert" hidden></p>
+  <section id="compose" class="card">
+    <form id="runForm">
+      <label for="query">What should NOCA do?</label>
+      <textarea id="query" maxlength="20000"></textarea>
+      <select id="example" aria-label="Fill in an example or saved request"></select>
+      <label class="check"><input type="checkbox" id="auto"><span><strong>Auto-approve browser and desktop actions</strong></span></label>
+      <label class="check indent" id="autoAllRow" hidden><input type="checkbox" id="autoAll"><span>Auto-approve terminal commands too</span></label>
+      <label class="limit"><span>Pause the job at about $</span><input type="number" id="limit" min="0.05" max="1000" step="0.05" placeholder="No limit"></label>
+      <div class="row">
+        <button class="main" id="runBtn">Run</button>
+        <button type="button" id="save">Save request</button>
+      </div>
+      <p class="soft" id="runHelp"></p>
+      <p class="soft warn"><strong>Don't type passwords, codes, card numbers or private information.</strong> What you type and NOCA's screenshots go to your model provider, and copies are kept. <button type="button" class="link" id="where">Where it goes</button></p>
+    </form>
+  </section>
 
-    <section id="setup" class="card" hidden>
-      <h2 id="setupTitle">Start NOCA</h2>
+  <section id="helpBox" class="card" hidden aria-labelledby="helpTitle">
+    <div class="head"><h2 id="helpTitle">Help</h2><button type="button" id="helpClose">Close</button></div>
+    <div class="grow help">
+      <div><h3>Tips for better results</h3><ul>
+        <li>Say where to start, what to do, what you want back and what not to do.</li>
+        <li>For websites, say "in the browser" and give the full address.</li>
+        <li>Ask for one thing at a time, and set a boundary such as "Check the first five pages only."</li>
+        <li>Ask for proof, such as the page address for each problem it finds. NOCA can misread a page.</li>
+        <li>Press Ctrl+Enter to run a job.</li>
+      </ul></div>
+      <div><h3>Time and cost</h3><ul>
+        <li>Small jobs: about 30 to 90 seconds, and about $0.08 to $0.51 with Claude Opus 5.5.</li>
+        <li>Website checks: many minutes, and often more than $1. Start with a few pages.</li>
+        <li>Jobs are slower when your computer is busy.</li>
+        <li>For everyday questions, a monthly AI plan is usually better value.</li>
+        <li>These are our own tests at December 2026 prices.</li>
+      </ul></div>
+      <div><h3>Where your information goes</h3><ul>
+        <li><strong>Your model provider</strong> (such as Anthropic) gets your requests, corrections and answers, plus NOCA's screenshots and results. It may keep copies under its own rules.</li>
+        <li><strong>Websites</strong> get anything NOCA types into them.</li>
+        <li><strong>NOCA's sandbox on this computer</strong> keeps a text record of every job. Deleting a job here removes its screenshots, not that record.</li>
+        <li><strong>This app's browser storage</strong> keeps requests you save, and <strong>your downloads folder</strong> keeps reports you save.</li>
+        <li>So never type passwords, one-time codes, API keys, card numbers or private information into a job. Your model key goes only in Settings.</li>
+      </ul></div>
+      <div><h3>Good to know</h3><ul>
+        <li>NOCA works on its own separate desktop, not this PC.</li>
+        <li>Jobs run one at a time, so extra ones wait in the queue.</li>
+        <li>Auto-approve and the cost limit only work while this app is open.</li>
+      </ul></div>
+      <div><h3>More</h3><ul>
+        <li><a href="https://github.com/SpaceOceanCorp/noca-control-panel/blob/main/docs/how-to.md" target="_blank" rel="noopener">How to use this, with example requests</a></li>
+        <li><a href="https://github.com/SpaceOceanCorp/noca-control-panel/blob/main/docs/faq.md" target="_blank" rel="noopener">FAQ</a></li>
+        <li><a href="https://github.com/SpaceOceanCorp/noca-control-panel" target="_blank" rel="noopener">Code on GitHub</a></li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section id="setup" class="card" hidden aria-labelledby="setupTitle">
+    <div class="head"><h2 id="setupTitle">Start NOCA</h2><button type="button" id="setupClose">Close</button></div>
+    <div class="grow card-body">
       <ul id="parts" class="parts"></ul>
       <p id="problem" class="msg" hidden></p>
       <p id="models" class="soft"></p>
@@ -104,82 +177,54 @@ footer{max-width:1160px;margin:0 auto;padding:0 24px 28px}
         </div>
       </form>
       <label class="check"><input type="checkbox" id="notify"><span>Notify me when a job finishes or needs me</span></label>
-    </section>
+    </div>
+  </section>
 
-    <section id="compose" class="card">
-      <form id="runForm">
-        <label for="query">What should NOCA do?</label>
-        <textarea id="query" maxlength="20000"></textarea>
-        <label class="check"><input type="checkbox" id="auto"><span><strong>Auto-approve browser and desktop actions</strong><br><span class="soft">NOCA still asks before it runs terminal commands.</span></span></label>
-        <label class="check indent" id="autoAllRow" hidden><input type="checkbox" id="autoAll"><span>Auto-approve terminal commands too</span></label>
-        <label class="limit"><span>Pause the job if its estimated cost reaches $</span><input type="number" id="limit" min="0.05" max="1000" step="0.05" placeholder="No limit"></label>
-        <div class="row">
-          <button class="main" id="runBtn">Run</button>
-          <button type="button" id="save">Save this request</button>
-          <select id="example" aria-label="Fill in an example request"><option value="">Fill in an example…</option></select>
-        </div>
-        <div id="saved" aria-label="Saved requests"></div>
-        <p class="soft" id="runHelp"></p>
-        <details class="soft"><summary>How long it takes and what it costs</summary><ul>
-          <li>Small jobs: about 30 to 90 seconds, and about $0.08 to $0.51 with Claude Opus 5.5.</li>
-          <li>Website checks: many minutes, and often more than $1. Start with a few pages.</li>
-          <li>Each approval waits for you, so auto-approve is much quicker for long jobs.</li>
-          <li>Doing a few jobs a month costs less than a $20 monthly AI plan. For everyday questions, a plan is usually better value.</li>
-          <li>These are our own tests at December 2026 prices. The running estimate is at the bottom of each job.</li>
-        </ul></details>
-        <details class="soft"><summary>Tips for better results</summary><ul>
-          <li>Say where to start, what to do, what you want back and what not to do.</li>
-          <li>Ask for one thing at a time. Shorter jobs cost less and go wrong less often.</li>
-          <li>Set a boundary, such as "Only visit example.com" or "Check the first five pages only."</li>
-          <li>Ask for proof, such as the page address or a screenshot for each problem it finds.</li>
-          <li>Check important findings yourself. NOCA can misread a page.</li>
-          <li>Keep passwords, payments and private files out of jobs.</li>
-          <li>Press Ctrl+Enter in the box above to run the job.</li>
-        </ul></details>
-        <p class="soft"><a href="https://github.com/SpaceOceanCorp/noca-control-panel/blob/main/docs/how-to.md" target="_blank" rel="noopener">How to use this, with example requests</a> · <a href="https://github.com/SpaceOceanCorp/noca-control-panel/blob/main/docs/faq.md" target="_blank" rel="noopener">FAQ</a> · <a href="https://github.com/SpaceOceanCorp/noca-control-panel" target="_blank" rel="noopener">Code on GitHub</a></p>
-      </form>
-    </section>
+  <section id="blank" class="card"><p class="soft">Type a request on the left and press Run, or pick a job on the right.</p></section>
 
-    <section id="job" class="card" hidden aria-labelledby="jobState">
+  <section id="job" class="card" hidden aria-labelledby="jobState">
+    <div class="head">
       <h2 id="jobState" role="status"></h2>
-      <p id="jobQuery" class="request"></p>
-      <p id="jobNote" class="note" hidden></p>
-      <div id="questions"></div>
-      <div id="answerBox" hidden><p id="answer" class="answer"></p></div>
       <div class="row" id="controls">
         <button type="button" data-act="pause">Pause</button>
         <button type="button" data-act="resume">Resume</button>
         <button type="button" data-act="stop">Stop job</button>
       </div>
-      <label class="check" id="jobAutoRow"><input type="checkbox" id="jobAuto"><span>Auto-approve browser and desktop actions for this job</span></label>
-      <p class="soft" id="jobMode"></p>
       <div class="row" id="after">
-        <button type="button" id="again">Use this request again</button>
+        <button type="button" id="again">Use again</button>
         <button type="button" id="copy">Copy answer</button>
         <button type="button" id="report">Save report</button>
         <button type="button" id="delete">Delete job</button>
       </div>
-      <form id="correctForm" class="part">
-        <div class="row"><input id="correct" type="text" aria-label="Correction for NOCA" placeholder="Correct or redirect this job"><button>Send correction</button></div>
-      </form>
-      <section class="part" id="stepsBox"><h3>Steps</h3><ol id="steps" class="steps"></ol></section>
-      <section class="part" id="checksBox"><h3>What NOCA checked</h3><ol id="checks" class="steps"></ol></section>
-      <section class="part" id="screenBox" hidden><h3>Screenshots</h3><img id="screen" alt="Screenshot NOCA took of its desktop">
-        <div class="row"><button type="button" id="prev">Previous</button><button type="button" id="next">Next</button><span id="shotAt" class="soft" role="status"></span></div></section>
-      <section class="part" id="activityBox" hidden><h3>Activity</h3><ol id="activity" class="activity" tabindex="0" aria-label="Activity"></ol></section>
-      <p class="soft part" id="calls"></p>
-    </section>
-  </div>
+    </div>
+    <p id="jobQuery" class="request"></p>
+    <p id="jobNote" class="note" hidden></p>
+    <div id="questions"></div>
+    <div class="tabs" id="tabs" role="group" aria-label="Job details">
+      <button type="button" data-tab="answer">Answer</button>
+      <button type="button" data-tab="screen">Screenshots</button>
+      <button type="button" data-tab="steps">Steps</button>
+      <button type="button" data-tab="activity">Activity</button>
+    </div>
+    <div id="answerBox" class="grow" tabindex="0" aria-label="Answer"><p id="answer" class="answer"></p></div>
+    <div id="screenBox" class="grow"><img id="screen" alt="Screenshot NOCA took of its desktop">
+      <div class="row"><button type="button" id="prev">Previous</button><button type="button" id="next">Next</button><span id="shotAt" class="soft" role="status"></span></div></div>
+    <div id="stepsBox" class="grow" tabindex="0" aria-label="Steps"><ol id="steps" class="steps"></ol><div id="checksBox"><h3>What NOCA checked</h3><ol id="checks" class="steps"></ol></div></div>
+    <ol id="activity" class="grow activity" tabindex="0" aria-label="Activity"></ol>
+    <p id="nothing" class="grow soft">Nothing to show yet. A job can take a minute to start.</p>
+    <form id="correctForm" class="correct"><input id="correct" type="text" aria-label="Correction for NOCA" placeholder="Correct or redirect this job"><button id="correctBtn">Send correction</button></form>
+    <label class="check" id="jobAutoRow"><input type="checkbox" id="jobAuto"><span>Auto-approve browser and desktop actions for this job</span></label>
+    <p class="soft"><span id="jobMode"></span> <span id="calls"></span></p>
+  </section>
 
   <aside class="card" aria-labelledby="jobsTitle">
     <h2 id="jobsTitle">Jobs</h2>
     <input id="find" type="text" placeholder="Search jobs" aria-label="Search jobs">
     <button type="button" id="deleteAll" hidden>Delete past jobs</button>
-    <div id="jobs" class="jobs"></div>
     <p id="noJobs" class="soft">Your jobs will be listed here.</p>
+    <div id="jobs" class="jobs grow"></div>
   </aside>
 </main>
-<footer class="soft">Not an NVIDIA product.</footer>
 
 <script nonce="__NONCE__">
 const $ = id => document.getElementById(id);
@@ -200,6 +245,7 @@ const EXAMPLES = [
 ];
 let current = null, view = null, state = null, settingsOpen = false, busy = false, asked = '', shotUrl = null, misses = 0;
 const picked = new Set();
+let helpOpen = false, down = 0, tab = '';
 let jobs = null, shots = [], shotIndex = -1, shotShown = '', activity = null, keyNames = null;
 
 function el(tag, text, cls){ const n = document.createElement(tag); if (text != null) n.textContent = text; if (cls) n.className = cls; return n; }
@@ -235,9 +281,8 @@ function drawHealth(){
   const setup = !state.ready;
   $('overall').textContent = state.ready ? 'Ready' : 'Not started';
   $('overall').className = 'pill ' + (state.ready ? 'good' : 'bad');
-  $('setup').hidden = !(setup || settingsOpen);
-  $('settings').hidden = setup;
-  $('settings').setAttribute('aria-expanded', String(settingsOpen));
+  down = state.ready ? 0 : down + 1;
+  drawPanels();
   $('setupTitle').textContent = setup ? 'Start NOCA' : 'Settings';
   $('routerStop').hidden = !state.router;
   $('relay').hidden = state.desktop || !state.relay;
@@ -249,7 +294,25 @@ function drawHealth(){
   $('parts').replaceChildren(...[['Gateway',state.gateway],['Agent',state.sandbox],['Desktop',state.desktop],['Model connection',state.router]]
     .map(([name, ok]) => el('li', name + ': ' + (ok ? 'on' : 'off'), 'pill ' + (ok ? 'good' : 'bad'))));
   $('runBtn').disabled = busy || !state.ready;
-  $('runHelp').textContent = state.ready ? 'NOCA works on its own separate desktop, not this PC. Its screenshots go to your model provider, and each job uses your API credit. Jobs run one at a time, so extra ones wait in the queue.' : 'Start NOCA to run a job.';
+  $('runHelp').textContent = state.ready ? 'Uses your API credit. Extra jobs wait in the queue.' : 'Start NOCA to run a job.';
+}
+// The middle column shows one thing at a time: help, settings, the open job, or a hint.
+function drawPanels(){
+  // A single failed check does not cover up an open job; NOCA can be slow to answer on a busy computer.
+  const setup = !!state && !state.ready && (down > 1 || !view), show = helpOpen ? 'helpBox' : setup || settingsOpen ? 'setup' : view ? 'job' : 'blank';
+  for (const id of ['helpBox','setup','job','blank']) $(id).hidden = id !== show;
+  $('setupClose').hidden = setup;
+  $('help').setAttribute('aria-expanded', String(show === 'helpBox'));
+  $('settings').setAttribute('aria-expanded', String(show === 'setup'));
+}
+function drawTabs(){
+  if (!view) return;
+  const have = {answer: !!view.answer, screen: shots.length > 0, steps: view.steps.length > 0, activity: !!activity?.lines.length};
+  const order = DONE.includes(view.state) ? ['answer','steps','screen','activity'] : ['screen','steps','activity','answer'];
+  const show = have[tab] ? tab : order.find(x => have[x]);
+  for (const b of $('tabs').children){ b.disabled = !have[b.dataset.tab]; b.setAttribute('aria-pressed', String(b.dataset.tab === show)); }
+  for (const [name, id] of [['answer','answerBox'],['screen','screenBox'],['steps','stepsBox'],['activity','activity']]) $(id).hidden = name !== show;
+  $('nothing').hidden = !!show;
 }
 function drawKeys(){
   const names = JSON.stringify(state.keys); if (names === keyNames) return; keyNames = names;
@@ -320,17 +383,17 @@ function announce(t){
 function stored(name, fallback){ try { return JSON.parse(localStorage.getItem('noca-' + name)) ?? fallback; } catch { return fallback; } }
 function store(name, value){ try { localStorage.setItem('noca-' + name, JSON.stringify(value)); } catch { fail('This browser would not save that.'); } }
 function drawSaved(){
-  $('saved').replaceChildren(...stored('saved', []).map(text => {
-    const box = el('span'), use = el('button', text), drop = el('button', '×');
-    use.type = drop.type = 'button'; use.title = text; drop.setAttribute('aria-label', 'Remove saved request: ' + text);
-    use.onclick = () => { $('query').value = text; $('query').focus(); };
-    drop.onclick = () => { store('saved', stored('saved', []).filter(x => x !== text)); drawSaved(); };
-    box.append(use, drop); return box;
-  }));
+  const group = (name, list) => { const g = el('optgroup'); g.label = name; g.append(...list.map(([text, value]) => { const o = el('option', text.length > 70 ? text.slice(0, 69) + '…' : text); o.value = value; return o; })); return g; };
+  const saved = stored('saved', []).map((text, i) => [text, 's' + i]), first = el('option', saved.length ? 'Examples and saved requests…' : 'Fill in an example…');
+  first.value = '';
+  $('example').replaceChildren(first, ...(saved.length ? [group('Saved requests', saved)] : []), group('Examples', EXAMPLES.map(([name], i) => [name, i])));
+  drawSave();
 }
+function drawSave(){ $('save').textContent = stored('saved', []).includes($('query').value.trim()) ? 'Remove saved' : 'Save request'; }
+function fill(text){ $('query').value = text; $('query').focus(); drawSave(); }
 
 async function openJob(id){
-  current = id; view = null; asked = ''; shots = []; shotIndex = -1; shotShown = ''; activity = null; $('screenBox').hidden = true; $('activityBox').hidden = true;
+  current = id; view = null; asked = ''; shots = []; shotIndex = -1; shotShown = ''; activity = null; tab = ''; helpOpen = settingsOpen = false; $('activity').replaceChildren(); $('correct').value = '';
   for (const b of $('jobs').querySelectorAll('button')) b.setAttribute('aria-current', String(b.dataset.job === id));
   await loadJob();
 }
@@ -350,7 +413,7 @@ async function loadShots(id){
 }
 async function showShot(){
   const id = current, name = shots[shotIndex];
-  $('screenBox').hidden = !name; if (!name) return;
+  drawTabs(); if (!name) return;
   $('shotAt').textContent = `${shotIndex + 1} of ${shots.length}`;
   $('prev').disabled = shotIndex < 1; $('next').disabled = shotIndex >= shots.length - 1;
   if (name === shotShown) return;
@@ -367,13 +430,12 @@ async function loadActivity(id){
 function clock(at){ const d = new Date(at); return at && !isNaN(d) ? d.toLocaleTimeString([], {hour:'numeric', minute:'2-digit', second:'2-digit'}) : ''; }
 function drawActivity(){
   const box = $('activity'), end = box.scrollHeight - box.scrollTop - box.clientHeight < 30;
-  $('activityBox').hidden = !activity?.lines.length;
   if (activity && box.children.length !== activity.lines.length || box.dataset.job !== current){
     box.dataset.job = current;
     box.replaceChildren(...(activity?.lines || []).map(x => { const li = el('li'); li.append(el('time', clock(x.at)), el('span', x.text)); return li; }));
     if (end) box.scrollTop = box.scrollHeight;
   }
-  $('calls').textContent = usage();
+  $('calls').textContent = usage(); drawTabs();
 }
 function usage(){
   const parts = [];
@@ -390,30 +452,30 @@ function report(){
   return lines.join('\n') + '\n';
 }
 function drawJob(){
-  $('job').hidden = !view; if (!view) return;
+  drawPanels(); if (!view) return;
   const s = view.state, live = ['starting','running'].includes(s), done = DONE.includes(s);
   // Only say "Waiting for you" when there is a question that auto-approve will not answer.
   const forYou = view.questions.some(q => !q.auto), handled = s === 'awaiting_feedback' && !forYou;
   const label = !handled ? NAMES[s] || s : view.questions.length ? 'Working (auto-approving)' : 'Answer received, continuing';
   if ($('jobState').textContent !== label) $('jobState').textContent = label;
-  $('jobQuery').textContent = view.query;
-  rich($('answer'), view.answer); $('answerBox').hidden = !view.answer;
+  $('jobQuery').textContent = $('jobQuery').title = view.query;
+  rich($('answer'), view.answer);
   const show = {pause: live, resume: ['paused','interrupted'].includes(s), stop: !done};
   for (const b of $('controls').children){ b.hidden = !show[b.dataset.act]; b.disabled = busy; }
   $('controls').hidden = done;
   $('after').hidden = !done; $('copy').hidden = !view.answer;
-  $('correctForm').hidden = !live;
+  $('correctForm').hidden = done || s === 'queued'; $('correctBtn').disabled = busy || !live;
+  $('correctBtn').title = live ? '' : 'NOCA can take a correction while it is working.';
   $('jobNote').textContent = view.note; $('jobNote').hidden = !view.note;
   $('jobAutoRow').hidden = done || view.auto === 'all' || s === 'queued'; $('jobAuto').disabled = busy;
   if (!busy) $('jobAuto').checked = view.auto === 'some';
   $('jobMode').textContent = done ? '' : [view.auto === 'all' ? 'Every action is auto-approved, including terminal commands. Press Stop job to end it.' : s === 'queued' && view.auto === 'some' ? 'Browser and desktop actions will be auto-approved.' : '',
     view.limit ? `Pauses at about $${view.limit.toFixed(2)}, while this app is open.` : ''].filter(Boolean).join(' ');
-  $('stepsBox').hidden = !view.steps.length;
   $('steps').replaceChildren(...view.steps.map(x => { const li = el('li'); li.append(el('div', x.text), el('div', [handled && x.status === 'awaiting_input' ? 'Working' : STEP[x.status] || x.status, x.where, x.note].filter(Boolean).join(' · '), 'soft')); return li; }));
   $('checksBox').hidden = !view.checks.length || s !== 'completed';
   $('checks').replaceChildren(...view.checks.map(x => { const li = el('li'); li.append(el('div', x.text), el('div', [CHECK[x.status] || x.status, x.reason].filter(Boolean).join(' · '), 'soft')); return li; }));
   $('calls').textContent = usage();
-  drawQuestions();
+  drawTabs(); drawQuestions();
 }
 function drawQuestions(){
   // Redraw only when the questions change, so a half-typed answer is not lost.
@@ -425,7 +487,8 @@ function drawQuestions(){
     box.append(el('p', q.approvals.length ? 'NOCA wants to do this. Allow it?' : q.question));
     const send = (button, extra) => act(button, 'Sending…', async () => { view = await api('/api/answer', {id, request:q.id, ...extra}); });
     if (q.approvals.length){
-      for (const a of q.approvals) box.append(el('strong', a.plain || [a.where, a.tool].filter(Boolean).join(': ')), el('pre', JSON.stringify(a.args, null, 2)));
+      const wants = el('div', null, 'wants'); wants.tabIndex = 0; box.append(wants);
+      for (const a of q.approvals) wants.append(el('strong', a.plain || [a.where, a.tool].filter(Boolean).join(': ')), el('pre', JSON.stringify(a.args, null, 2)));
       const yes = el('button', 'Allow', 'main'), no = el('button', "Don't allow");
       yes.type = no.type = 'button';
       yes.onclick = () => send(yes, {decision:'approve'}); no.onclick = () => send(no, {decision:'deny'});
@@ -445,7 +508,10 @@ function drawQuestions(){
   }));
 }
 
-$('settings').onclick = () => { settingsOpen = !settingsOpen; drawHealth(); };
+$('settings').onclick = $('setupClose').onclick = () => { settingsOpen = helpOpen || !settingsOpen; helpOpen = false; drawPanels(); };
+$('help').onclick = $('helpClose').onclick = () => { helpOpen = !helpOpen; drawPanels(); };
+$('where').onclick = () => { helpOpen = true; drawPanels(); };
+$('tabs').onclick = e => { const b = e.target.closest('button'); if (!b) return; tab = b.dataset.tab; drawTabs(); if (tab === 'activity') $('activity').scrollTop = $('activity').scrollHeight; };
 $('keyForm').onsubmit = e => { e.preventDefault(); act($('startBtn'), 'Starting…', async () => {
   const inputs = [...$('keys').querySelectorAll('input')], keys = {};
   for (const i of inputs) if (i.value.trim()) keys[i.dataset.key] = i.value;
@@ -454,18 +520,19 @@ $('keyForm').onsubmit = e => { e.preventDefault(); act($('startBtn'), 'Starting�
   if (state.ready){ settingsOpen = false; $('query').focus(); }
 }); };
 $('routerStop').onclick = () => act($('routerStop'), 'Disconnecting…', async () => { state = await api('/api/stop-router', {}); settingsOpen = false; });
-$('example').append(...EXAMPLES.map(([name], i) => { const o = el('option', name); o.value = i; return o; }));
-$('example').onchange = () => { const pick = EXAMPLES[$('example').value]; $('example').value = ''; if (pick){ $('query').value = pick[1]; $('query').focus(); } };
+$('example').onchange = () => { const v = $('example').value; $('example').value = ''; const text = v[0] === 's' ? stored('saved', [])[v.slice(1)] : EXAMPLES[v]?.[1]; if (text) fill(text); };
+$('query').oninput = drawSave;
 $('query').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)){ e.preventDefault(); $('runForm').requestSubmit(); } };
 function drawAuto(){ $('autoAllRow').hidden = !$('auto').checked; if (!$('auto').checked) $('autoAll').checked = false; }
 $('auto').onchange = () => { drawAuto(); store('auto', $('auto').checked); };
 $('limit').onchange = () => store('limit', $('limit').value);
 $('jobAuto').onchange = () => { const on = $('jobAuto').checked; if (busy) return; act($('jobAuto'), '', async () => { view = await api('/api/control', {id: view.id, action:'auto', on}); }); };
-$('save').onclick = () => { const text = $('query').value.trim(); if (!text) return fail('Type a request to save first.'); fail(''); store('saved', [text, ...stored('saved', []).filter(x => x !== text)].slice(0, 20)); drawSaved(); };
+$('save').onclick = () => { const text = $('query').value.trim(); if (!text) return fail('Type a request to save first.'); fail('');
+  const saved = stored('saved', []), rest = saved.filter(x => x !== text); store('saved', saved.includes(text) ? rest : [text, ...rest].slice(0, 20)); drawSaved(); };
 $('find').oninput = drawJobs;
 $('prev').onclick = () => { shotIndex--; showShot(); };
 $('next').onclick = () => { shotIndex++; showShot(); };
-$('again').onclick = () => { $('query').value = view.query; $('query').focus(); };
+$('again').onclick = () => fill(view.query);
 $('copy').onclick = async () => { try { await navigator.clipboard.writeText(view.answer); $('copy').textContent = 'Copied'; setTimeout(() => { $('copy').textContent = 'Copy answer'; }, 1500); } catch { fail('The browser did not allow copying.'); } };
 $('report').onclick = () => { const a = el('a'), url = URL.createObjectURL(new Blob([report()], {type:'text/markdown'})); a.href = url; a.download = view.id + '.md'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 5000); };
 async function remove(button, ids){
@@ -487,7 +554,7 @@ $('notify').onchange = async () => {
 $('runForm').onsubmit = e => { e.preventDefault(); act($('runBtn'), 'Adding job…', async () => {
   const r = await api('/api/run', {query: $('query').value, limit: $('limit').value ? Number($('limit').value) : null,
     auto: $('auto').checked ? ($('autoAll').checked ? 'all' : 'some') : 'off'});
-  $('query').value = ''; $('autoAll').checked = false; await openJob(r.id); loadJobs();
+  $('query').value = ''; drawSave(); $('autoAll').checked = false; await openJob(r.id); loadJobs();
 }); };
 $('controls').onclick = e => { const b = e.target.closest('button'); if (!b) return;
   act(b, 'One moment…', async () => { view = await api('/api/control', {id: view.id, action: b.dataset.act}); loadJobs(); }); };

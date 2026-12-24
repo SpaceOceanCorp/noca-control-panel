@@ -137,7 +137,8 @@ Only test websites you own or have permission to test.
 
 ## What not to use it for
 
-- Passwords, banking, purchases or sending messages.
+- Passwords, codes, card numbers or other sensitive information. Everything you type goes to your model provider and copies are kept. See [where it goes](faq.md#what-leaves-my-computer).
+- Banking, purchases or sending messages.
 - Private or restricted documents. Your requests and the screenshots go to your model provider.
 - Getting past CAPTCHAs, logins or a website's rules.
 - Anything where a mistake would be hard to undo.
@@ -146,17 +147,17 @@ Websites can contain text written to trick an AI. Read each approval before you 
 
 ## Save time
 
-- **Fill in an example** has ready-made requests. Change the parts in capitals and the example.com address.
+- **Fill in an example** has ready-made requests, plus any you saved. Change the parts in capitals and the example.com address.
 - **Ctrl+Enter** runs the job.
-- **Save this request** keeps a request you use often.
-- **Use this request again** copies an old job's request into the box.
+- **Save request** keeps a request you use often.
+- **Use again** copies an old job's request into the box.
 - **Save report** downloads the request, answer, steps, activity and cost as a text file.
 - Tick the box beside old jobs to delete just those, or press **Delete all past jobs** with nothing ticked. Screenshots are deleted for good.
 - **Notify me when a job finishes or needs me** is under **Settings**.
 
 ## Keep the cost down
 
-- Set **Pause the job if its estimated cost reaches**. Resume the job if you want it to carry on; the limit does not apply again.
+- Set **Pause the job at about $**. Resume the job if you want it to carry on; the limit does not apply again.
 - Ask for one thing at a time.
 - Say when to stop, for example "Check the first five pages only."
 - Look at the estimated cost after a small job before you run a bigger one.
