@@ -1,6 +1,6 @@
 # Frequently asked questions
 
-For step-by-step help and example requests, see [How to use NOCA Control Panel](how-to.md).
+For step-by-step help and example requests, see [How to use Space Ocean Control Panel for NOCA](how-to.md).
 
 ## The basics
 
@@ -8,7 +8,7 @@ For step-by-step help and example requests, see [How to use NOCA Control Panel](
 
 [NOCA](https://github.com/NVIDIA/NOCA) is NVIDIA's open source computer-use agent. It looks at a screen, decides what to do, then clicks, types or runs commands.
 
-### What is NOCA Control Panel?
+### What is Space Ocean Control Panel for NOCA?
 
 A local web page for running NOCA without typing commands. Space Ocean Corp makes it. It is an independent add-on for NVIDIA's NOCA software, not a NOCA or NVIDIA product, and NVIDIA does not make, endorse or support it.
 

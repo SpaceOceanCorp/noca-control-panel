@@ -1,4 +1,4 @@
-# How to use NOCA Control Panel
+# How to use Space Ocean Control Panel for NOCA
 
 NOCA is an AI agent that uses a computer for you. You type a job, and it looks at a screen, clicks, types and runs commands on its own separate desktop. This page shows how to run it and what to type.
 

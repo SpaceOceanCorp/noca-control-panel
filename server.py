@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NOCA Control Panel: a local web page that runs NVIDIA NOCA for you.
+"""Space Ocean Control Panel for NOCA: a local web page that runs NVIDIA NOCA for you.
 
 Runs on Linux, macOS or WSL with only the Python standard library. It listens
 on 127.0.0.1 only. API keys are passed to NOCA's router and are never written
@@ -1769,7 +1769,7 @@ def main():
     threading.Thread(target=watch.run, daemon=True).start()
     if offline.on:
         threading.Thread(target=reconnect, daemon=True).start()
-    print(f"NOCA Control Panel is running at http://localhost:{PORT}/\n"
+    print(f"Space Ocean Control Panel for NOCA is running at http://localhost:{PORT}/\n"
           "This window closes by itself after you close the page. To stop NOCA as well, press Shut down on the page.", flush=True)
     if show:
         threading.Timer(0.5, open_page).start()

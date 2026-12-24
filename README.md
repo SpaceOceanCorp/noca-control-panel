@@ -1,10 +1,10 @@
-# NOCA Control Panel
+# Space Ocean Control Panel for NOCA
 
 A local web page for running [NVIDIA NOCA](https://github.com/NVIDIA/NOCA), the computer-use agent, without typing commands.
 
 **Made by [Space Ocean Corp](https://spaceoceancorp.com). This is not a NOCA or NVIDIA product.** It is an independent add-on that lets you use NVIDIA's NOCA software, which you install separately. NVIDIA does not make, endorse or support it.
 
-<img src="docs/screenshot.png" alt="NOCA Control Panel showing a finished job with its answer, steps, activity and estimated cost" width="800">
+<img src="docs/screenshot.png" alt="Space Ocean Control Panel for NOCA showing a finished job with its answer, steps, activity and estimated cost" width="800">
 
 **[How to use it, with example requests](docs/how-to.md)** · **[FAQ](docs/faq.md)**
 
