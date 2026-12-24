@@ -9,6 +9,8 @@ A local web page for running [NVIDIA NOCA](https://github.com/NVIDIA/NOCA), the 
 
 Made by Space Ocean. This is not an NVIDIA product and NVIDIA does not endorse it.
 
+<img src="docs/screenshot.png" alt="NOCA Control Panel showing a finished job with its answer, steps, activity and estimated cost" width="800">
+
 ## What it does
 
 - Starts NOCA's gateway and model router, and checks that every part is working.
