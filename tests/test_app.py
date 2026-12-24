@@ -3,6 +3,7 @@
 NOCA itself is replaced by a stand-in, so nothing here costs money.
 """
 import http.client
+import asyncio
 import json
 import os
 import sys
@@ -58,12 +59,13 @@ class FakeNoca:
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self.noca, self.marks = FakeNoca(), []
+        self.noca, self.marks, self.filled = FakeNoca(), [], []
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
         for name, value in {"noca": self.noca.run, "noca_json": self.noca.json, "sandbox": lambda: "box",
                             "set_reply_limit": lambda: None, "queue": server.Queue(), "watch": server.Watch(),
                             "activity": server.Activity(), "quick_approve": self.quick,
+                            "fill_desktop": lambda: self.filled.append(1),
                             "key_store": key_store.KeyStore(Path(self.folder.name) / "key.json"), "progress": server.Progress(),
                             "session": server.Session(), "deleted": server.Deleted(Path(self.folder.name) / "deleted.json"),
                             "offline": server.Offline(Path(self.folder.name) / "offline.json")}.items():
@@ -753,6 +755,25 @@ class ReplyLimitTests(unittest.TestCase):
         self.assertEqual(models["default"]["max_output_tokens"], 16000)
         self.assertNotIn("max_output_tokens", models["planner"])
         self.assertEqual(reply_limit.add_limit(new, 9), new)
+
+
+class FillTests(Base):
+    def test_browser_is_made_full_size_before_each_job(self):
+        server.queue.add("look around", False)
+        self.assertEqual(self.filled, [])
+        server.queue.step()
+        self.assertEqual(self.filled, [1])
+
+    def test_fill_only_resizes_the_browser(self):
+        sent = []
+
+        class Client:
+            async def request(self, *args, **more):
+                sent.append((args, more["data"]["command"]))
+        self.assertEqual(asyncio.run(hands.answer(Client(), {"do": "fill"})), {"ok": True})
+        self.assertEqual(sent, [(("terminal", "POST", "/command/execute"), hands.FILL)])
+        with self.assertRaises(server.AppError):  # the page itself can't ask for it
+            server.post_desk({"do": "fill"})
 
 
 class KeyTests(Base):

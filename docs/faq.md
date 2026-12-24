@@ -140,6 +140,10 @@ This sends lookups to Cloudflare and Google. To undo it, delete `dns.conf` and r
 
 An older copy of the app is still running. Close the app's window and its terminal window, then open it again.
 
+### The live screen is half black
+
+NOCA's browser is not filling its desktop. The app makes it full size when NOCA starts and before each job. You can also press the middle button at the top right of the browser window on the live screen.
+
 ### It says "Paste the new API key first"
 
 You pressed **Start** or **Replace key** with an empty box. If the top of the page says **Ready**, your key is already working and you can ignore the message.

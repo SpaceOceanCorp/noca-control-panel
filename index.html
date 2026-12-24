@@ -90,6 +90,10 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border:1px 
 #desk{display:flex;flex-direction:column;gap:8px;flex:1;min-width:0;min-height:0}
 #live{flex:1;min-height:150px;display:flex;justify-content:center;align-items:flex-start;border-radius:6px;cursor:default}
 #live img{display:block;max-width:100%;max-height:100%;object-fit:contain;user-select:none}
+#live.zoomed{display:block;overflow:auto}
+#live.zoomed img{max-width:none;max-height:none}
+#zoomBar{align-items:center;gap:6px}
+#zoomBar button{min-width:44px;padding:4px 12px}
 #live:focus{outline:3px solid var(--accent);outline-offset:2px}
 .tabs{display:flex;gap:2px;border-bottom:1px solid var(--line)}
 .tabs button{border:0;border-bottom:3px solid transparent;border-radius:6px 6px 0 0;color:var(--soft)}
@@ -194,7 +198,7 @@ ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 
         <li>NOCA works on its own separate desktop, not this PC.</li>
         <li>Jobs run one at a time, so extra ones wait in the queue.</li>
         <li>Auto-approve and the cost limit only work while this app is open.</li>
-        <li><strong>Desktop</strong> shows NOCA's screen live. Click and type on it yourself at any time. Press <strong>Pause</strong> first if a job is using it.</li>
+        <li><strong>Desktop</strong> shows NOCA's screen live. Click and type on it yourself at any time. Press <strong>+</strong> to zoom in, or hold Ctrl and scroll. Press <strong>Pause</strong> first if a job is using it.</li>
         <li>Closing this page stops unfinished jobs and clears the job list. Use <strong>Save report</strong> first for any answer you want to keep. Your key stays connected.</li>
         <li><strong>Shut down</strong> also closes NOCA's browser properly and disconnects the key.</li>
         <li><strong>Offline mode</strong> in Settings uses an AI model you have already downloaded.</li>
@@ -211,8 +215,9 @@ ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 
     <div class="head"><h2 id="deskTitle">NOCA's desktop</h2><button type="button" id="deskClose">Close</button></div>
     <div id="deskSlot" class="grow"><div id="desk">
       <div id="liveBar" class="moving"></div>
+      <div class="row" id="zoomBar" role="group" aria-label="Zoom"><button type="button" id="zoomOut" aria-label="Zoom out">−</button><button type="button" id="zoomFit" aria-label="Fit the whole screen">Fit</button><button type="button" id="zoomIn" aria-label="Zoom in">+</button><span id="zoomSays" class="soft" role="status">Whole screen</span></div>
       <div id="live" tabindex="0" role="application" aria-label="NOCA's desktop. Click, scroll and type here."><img id="liveImg" alt="" draggable="false"></div>
-      <p class="soft"><span id="liveSays" role="status">Connecting. The first time can take half a minute.</span> Click on the picture, then type. Your clicks and typing go straight to this desktop, not to the model, but NOCA's screenshots can show the result.</p>
+      <p class="soft"><span id="liveSays" role="status">Connecting. The first time can take half a minute.</span> Click on the picture, then type. Hold Ctrl and scroll to zoom. Your clicks and typing go straight to this desktop, not to the model, but NOCA's screenshots can show the result.</p>
     </div></div>
   </section>
 
@@ -796,8 +801,25 @@ function desk(ask){
   });
   return deskLine;
 }
+// Zoom. The picture grows inside its own box, and clicks still land on the right spot because spot() measures the picture.
+let zoom = 1;
+function drawZoom(){
+  const box = $('live'), img = $('liveImg'), w = +img.dataset.w, h = +img.dataset.h; box.classList.toggle('zoomed', zoom > 1);
+  if (w && zoom > 1) img.style.width = Math.round(Math.min(box.offsetWidth, box.offsetHeight * w / h) * zoom) + 'px'; else img.style.width = '';
+  $('zoomSays').textContent = zoom > 1 ? `${Math.round(zoom * 100)}%. Use the scroll bars to move around.` : 'Whole screen'; $('zoomOut').disabled = $('zoomFit').disabled = zoom <= 1; $('zoomIn').disabled = zoom >= 4;
+}
+function setZoom(to, e){  // keeps the point under the mouse, or the middle, where it is
+  const box = $('live').getBoundingClientRect(), old = $('liveImg').getBoundingClientRect(); if (!old.width) return;
+  const x = e ? e.clientX : box.left + box.width / 2, y = e ? e.clientY : box.top + box.height / 2, fx = (x - old.left) / old.width, fy = (y - old.top) / old.height;
+  zoom = Math.min(4, Math.max(1, Math.round(to * 4) / 4)); drawZoom();
+  const now = $('liveImg').getBoundingClientRect(); $('live').scrollLeft += now.left + fx * now.width - x; $('live').scrollTop += now.top + fy * now.height - y;
+}
+$('zoomIn').onclick = () => setZoom(zoom + .5); $('zoomOut').onclick = () => setZoom(zoom - .5); $('zoomFit').onclick = () => setZoom(1); drawZoom();
+new ResizeObserver(drawZoom).observe($('live')); $('liveImg').onload = () => { const s = $('liveImg').dataset.w + 'x' + $('liveImg').dataset.h; if (s !== $('liveImg').dataset.seen){ $('liveImg').dataset.seen = s; drawZoom(); } };
+let zoomWheel = 0;
 function spot(e){
   const img = $('liveImg'), box = img.getBoundingClientRect(), w = +img.dataset.w, h = +img.dataset.h;
+  const seen = $('live').getBoundingClientRect(); if (e.clientX >= seen.left + $('live').clientLeft + $('live').clientWidth || e.clientY >= seen.top + $('live').clientTop + $('live').clientHeight) return null;  // the scroll bars
   if (!w || e.clientX < box.left || e.clientX >= box.right || e.clientY < box.top || e.clientY >= box.bottom) return null;
   return {x: Math.floor((e.clientX - box.left) / box.width * w), y: Math.floor((e.clientY - box.top) / box.height * h)};
 }
@@ -805,7 +827,7 @@ function sendTyped(){ clearTimeout(typeTimer); if (typed){ desk({do:'type', text
 $('live').onclick = e => { const at = spot(e); if (!at) return; sendTyped(); clearTimeout(clickTimer); const count = Math.min(e.detail || 1, 3);
   clickTimer = setTimeout(() => desk({do:'click', ...at, button:'left', count}), 220); };
 $('live').oncontextmenu = e => { e.preventDefault(); const at = spot(e); if (at){ sendTyped(); desk({do:'click', ...at, button:'right', count: 1}); } };
-$('live').addEventListener('wheel', e => { const at = spot(e); if (!at) return; e.preventDefault(); wheel += e.deltaY; clearTimeout(wheelTimer);
+$('live').addEventListener('wheel', e => { if (e.ctrlKey){ e.preventDefault(); if (Date.now() - zoomWheel > 60){ zoomWheel = Date.now(); setZoom(zoom + (e.deltaY < 0 ? .25 : -.25), e); } return; } const at = spot(e); if (!at) return; e.preventDefault(); wheel += e.deltaY; clearTimeout(wheelTimer);
   wheelTimer = setTimeout(() => { const n = Math.min(30, Math.max(1, Math.round(Math.abs(wheel) / 40))); if (wheel) desk({do:'scroll', ...at, direction: wheel > 0 ? 'down' : 'up', amount: n}); wheel = 0; }, 150); }, {passive: false});
 $('live').onkeydown = e => {
   if (e.isComposing || e.key === 'Tab') return;  // Tab still moves around this page

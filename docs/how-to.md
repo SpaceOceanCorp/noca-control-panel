@@ -30,6 +30,7 @@ Keep the terminal window open while you use the app. It closes by itself after y
 | Ask a follow-up when it has finished | Type in the same box and press **Run follow-up**. This starts a new job that knows the earlier request and answer |
 | Start something separate | Choose **New job** above the box |
 | Use the screen yourself | Open **Live screen** in the job, or **Desktop** at the top, then click and type on the picture. Press **Pause** first if NOCA is using it |
+| See small text | Press **+** above the live screen, or hold Ctrl and scroll. **Fit** shows the whole screen again |
 | Stop the questions | Tick **Auto-approve browser and desktop actions for this job** |
 | Take a break | Press **Pause**, then **Resume** |
 | End the job | Press **Stop job** |

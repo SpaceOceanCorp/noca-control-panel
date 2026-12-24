@@ -25,7 +25,16 @@ def action(ask):
     raise ValueError("unknown request")
 
 
+# Makes NOCA's browser fill its desktop. Harmless where wmctrl is missing or the window is already full size.
+FILL = ("for w in $(wmctrl -lx | awk 'tolower($3) ~ /chrom/ {print $1}'); do "
+        "wmctrl -i -r $w -b add,maximized_vert,maximized_horz; done")
+
+
 async def answer(client, ask):
+    if ask["do"] == "fill":
+        await client.request("terminal", "POST", "/command/execute", mutating=True, data={"command": FILL, "timeout": 10})
+        return {"ok": True}
+
     async def shot(**where):
         got = await client.request("computer", "GET", "/screenshot/", params={"media_type": "image/jpeg", **where})
         return got["data"]["state"]

@@ -21,6 +21,7 @@ This is not an NVIDIA product and NVIDIA does not endorse it.
 - Shuts everything down with one button.
 - Shows each startup step while NOCA starts.
 - Can save your API key, so you don't enter it each time.
+- Opens NOCA's browser at full size, and lets you zoom in on the live screen.
 - Lets you choose the online model in **Settings**. If you don't choose, it uses Claude Opus 5.5.
 - Shows the steps, activity, screenshots and answer while a job runs.
 - Pauses, resumes or stops a job, takes new instructions while it runs, and runs follow-ups when it has finished.

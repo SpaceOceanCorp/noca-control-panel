@@ -395,6 +395,8 @@ def start_all(keys, save=False):
         if state["sandbox"] and state["router"]:
             noca("router", "probe", sandbox())
             set_reply_limit()
+        if state["ready"]:
+            fill_desktop()
         progress.end("" if state["ready"] else "NOCA is not ready yet. Check what is off under Settings.")
         return state
     except (AppError, local_models.LocalError, KeyStoreError) as error:
@@ -788,6 +790,16 @@ class Hands:
 hands = Hands()
 
 
+def fill_desktop():
+    """Make NOCA's browser fill its desktop, in the background, because nothing has to wait for it."""
+    def work():
+        try:
+            hands.ask({"do": "fill"})
+        except AppError:
+            pass  # only the window's size; the job works either way
+    threading.Thread(target=work, daemon=True).start()
+
+
 # ----------------------------------------------------------------------- Jobs
 
 REASONS = {
@@ -996,6 +1008,7 @@ class Queue:
         try:
             set_reply_limit()
             watch.quicken(job["id"])
+            fill_desktop()
             args = ["task", "start", sandbox(), f"--task-id={job['id']}", f"--query={job['query']}"]
             if job["unattended"]:
                 args.append("--approve-tools")
