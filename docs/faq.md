@@ -102,7 +102,7 @@ No. It only accepts connections from your own computer.
 
 ### Auto-approve is slow, or stopped
 
-The app must stay open. If it is closed, the job waits for you. After reopening, open the job and tick auto-approve again.
+The app must stay open. Closing the page stops the job.
 
 ### Which models work offline?
 
@@ -156,11 +156,11 @@ Look for a question waiting for your answer. If there is none, check **Activity*
 
 ### I closed the app. What happened to my jobs?
 
-A job that had already started keeps running in NOCA. Jobs still waiting in the queue are lost.
+They are gone from the list. About 30 seconds after the page closes, the app stops unfinished jobs, drops the queue, deletes the screenshots and quits. The page warns you first if a job is unfinished. Reloading the page keeps your jobs. Use **Save report** for any answer you want to keep. Jobs you started outside the app keep running.
 
 ### Can I delete old jobs?
 
-Yes, for finished, failed and stopped jobs. Closing the app does not clear them.
+Yes, for finished, failed and stopped jobs. Closing the page also clears them all.
 
 - **Some:** tick the box beside each one, then press **Delete selected** at the top of the list.
 - **All:** tick nothing and press **Delete all past jobs**. If you typed something in the search box, only matching jobs are deleted.

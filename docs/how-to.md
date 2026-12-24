@@ -10,7 +10,7 @@ New here? Set up NOCA first with the steps in the [README](../README.md). For qu
 2. Paste your API key and press **Start**.
 3. Wait for the green **Ready** at the top.
 
-Keep the terminal window open while you use the app. Opening `index.html` by itself does not work, because the page needs `server.py` running behind it.
+Keep the terminal window open while you use the app. It closes by itself after you close the page. Opening `index.html` by itself does not work, because the page needs `server.py` running behind it.
 
 ## Run your first job
 
@@ -54,9 +54,11 @@ NOCA's screenshots show whatever is on the screen, so use an account with limite
 
 NOCA needs a model that can use tools. Models that can't are marked "not usable". A model that can't see pictures can only try terminal jobs and reading web pages. Smaller models make more mistakes, so check the answer. To switch back, press **Go back to the online model**.
 
-## Shut down
+## Close or shut down
 
-Press **Shut down** at the top. It stops the current job, drops the queue, closes NOCA's browser properly and forgets the key. The next start takes about a minute.
+**Close the page** when you are done for now. The app stops unfinished jobs, clears the job list and quits by itself. Your key stays connected, so the next start is quick. Use **Save report** first for any answer you want to keep.
+
+Press **Shut down** at the top to stop everything. It also closes NOCA's browser properly and forgets the key. The next start takes about a minute.
 
 ## Choose how much it asks
 

@@ -77,11 +77,13 @@ def read(address, path, body=None, timeout=4):
         raise LocalError("That address did not answer like an AI model program.") from None
 
 
-def describe(address):
+def describe(address, ollama=False):
     """The models one program offers. tools and vision are True, False or None (not known)."""
     try:
-        tags = read(address, "/api/tags").get("models")
+        tags = read(address, "/api/tags", timeout=10 if ollama else 4).get("models")
     except (LocalError, AttributeError):
+        if ollama:  # still starting; a half answer would offer models that cannot work
+            raise LocalError("Ollama is still starting.") from None
         tags = None
     if isinstance(tags, list):
         found = []
@@ -103,7 +105,7 @@ def describe(address):
     return [{"id": m["id"], "size": None,
              "tools": "tool_use" in m["capabilities"] if isinstance(m.get("capabilities"), list) else None,
              "vision": m["type"] == "vlm" if m.get("type") else None}
-            for m in listed if isinstance(m.get("id"), str) and m.get("type") not in ("embeddings", "embedding")]
+            for m in listed if isinstance(m.get("id"), str) and not m["id"].startswith("noca-") and m.get("type") not in ("embeddings", "embedding")]
 
 
 def find(extra=""):
@@ -114,7 +116,7 @@ def find(extra=""):
 
     def look(i, name, address):
         try:
-            results[i] = [{**m, "from": name, "address": address} for m in describe(address)]
+            results[i] = [{**m, "from": name, "address": address} for m in describe(address, name == "Ollama")]
         except (LocalError, KeyError, TypeError, AttributeError):
             results[i] = []
     threads = [threading.Thread(target=look, args=(i, *p)) for i, p in enumerate(places)]

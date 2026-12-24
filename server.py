@@ -12,6 +12,7 @@ import os
 import queue as queues
 import re
 import secrets
+import select
 import shutil
 import signal
 import socket
@@ -204,7 +205,8 @@ def health(fresh=False):
     try:
         value["gateway"] = gateway.get(fresh)
         info = setup.get(fresh)
-        value.update(sandbox=info["sandbox_ready"], desktop=desktop_open(info), relay=info["relay"],
+        value.update(sandbox=info["sandbox_ready"], desktop=desktop_open(info),
+                     relay=info["relay"] and wake_failed.is_set(),
                      vm=info["vm"], keys=sorted(info["keys"]),
                      models=sorted({m for m in info["models"].values() if m}))
         if not info["sandbox"]:
@@ -223,6 +225,7 @@ def health(fresh=False):
 # ------------------------------------------------------------- Starting it up
 
 start_lock = threading.Lock()
+wake_failed = threading.Event()  # Start could not wake the desktop, so the connection to it may be broken
 
 
 def check_key(provider, key):
@@ -243,6 +246,7 @@ def check_key(provider, key):
 
 
 def wake_desktop(info):
+    wake_failed.clear()
     name = CONFIG.get("multipass_vm")
     program = next((p for p in map(shutil.which, MULTIPASS) if p), None)
     if name and program:
@@ -261,6 +265,7 @@ def wake_desktop(info):
         if desktop_open(info):
             return
         time.sleep(2)
+    wake_failed.set()
 
 
 def start_all(keys):
@@ -761,6 +766,10 @@ class Queue:
                     return True
         return False
 
+    def drop(self):
+        for job in self.all():
+            self.cancel(job["id"])
+
     def forget(self, ids):
         with self.lock:
             before = len(self.jobs)
@@ -771,6 +780,8 @@ class Queue:
         """Start the next job if the desktop is free. Returns False when nothing is waiting."""
         if not any(j["state"] == "queued" for j in self.all()):
             return False
+        if not session.clean:
+            return True
         if busy_job():
             return True
         with self.lock:
@@ -859,7 +870,7 @@ def delete_jobs(ids):
 def task_list():
     gone = deleted.ids()
     known = [{"id": t.get("task_id"), "state": watch.shown_state(t.get("task_id"), t.get("state")), "query": t.get("original_query") or ""}
-             for t in raw_tasks() if t.get("task_id") not in gone or t.get("state") not in FINISHED]
+             for t in (raw_tasks() if session.clean else []) if t.get("task_id") not in gone or t.get("state") not in FINISHED]
     ids = {t["id"] for t in known}
     return known + [{"id": j["id"], "state": j["state"], "query": j["query"]}
                     for j in queue.all() if j["id"] not in ids]
@@ -1247,9 +1258,105 @@ def shut_down():
     return left
 
 
+class Session:
+    """One opening of the page. Jobs belong to it: when it ends they are stopped and leave the list."""
+
+    GRACE = 30  # seconds, long enough to reload the page
+
+    def __init__(self):
+        self.lock, self.known, self.open = threading.RLock(), set(), 0
+        self.clean, self.closing, self.timer = True, False, None
+
+    def begin(self):
+        """Clear what an earlier session left behind, trying again until NOCA answers."""
+        self.clean = False
+        queue.drop()
+
+        def work():
+            while not self.closing:
+                try:
+                    self.clear()
+                    self.clean = True
+                    queue.wake.set()
+                    return
+                except AppError:
+                    time.sleep(5)
+        threading.Thread(target=work, daemon=True).start()
+
+    def clear(self):
+        for _ in range(120):  # a job that is just being handed to NOCA can only be stopped after that
+            if not any(j["state"] == "starting" for j in queue.all()):
+                break
+            time.sleep(0.5)
+        gone = deleted.ids()
+        for task in raw_tasks():  # jobs started outside this app are left running
+            if task["state"] not in FINISHED and task["task_id"].startswith("job-") and task["task_id"] not in gone:
+                watch.set(task["task_id"], auto=False)
+                noca("task", "stop", sandbox(), f"--task-id={task['task_id']}", timeout=60)
+                quick_approve(task["task_id"], False)
+        old = [t["task_id"] for t in raw_tasks() if t["state"] in FINISHED and t["task_id"] not in gone]
+        old += [j["id"] for j in queue.all()]
+        if old:
+            delete_jobs(old)
+
+    def join(self, name):
+        with self.lock:
+            if self.closing:
+                return False
+            if self.timer:
+                self.timer.cancel()
+                self.timer = None
+            if name not in self.known:
+                if self.known and not self.open:
+                    self.known.clear()
+                    self.begin()
+                self.known.add(name)
+            self.open += 1
+            return True
+
+    def leave(self):
+        with self.lock:
+            self.open -= 1
+            if not self.open and not self.closing:
+                self.timer = threading.Timer(self.GRACE, self.end)
+                self.timer.daemon = True
+                self.timer.start()
+
+    def end(self):
+        with self.lock:
+            if self.open or self.closing:
+                return
+            self.closing = True
+        queue.drop()
+        try:
+            self.clear()
+        except AppError:
+            pass  # the next start clears again
+        quit_app()
+
+
+session = Session()
+
+
+def quit_app(wait=0.0):
+    threading.Timer(wait, lambda: os.kill(os.getpid(), signal.SIGINT)).start()
+
+
+def post_leave(_body):
+    """A second start of the app asks this one to make room, unless a page is open."""
+    with session.lock:
+        if session.open:
+            return {"open": True}
+        already, session.closing = session.closing, True
+    if not already:  # otherwise it is stopping jobs and quits when that is done
+        quit_app(0.5)
+    return {"open": False}
+
+
 def post_shutdown(_body):
+    session.closing = True
     left = shut_down()
-    threading.Timer(1.0, lambda: os.kill(os.getpid(), signal.SIGINT)).start()
+    quit_app(1.0)
     return {"left": left}
 
 
@@ -1263,7 +1370,7 @@ def post_delete(body):
     return {"deleted": count}
 
 
-POSTS = {"/api/delete": post_delete, "/api/start": post_start, "/api/stop-router": post_stop_router, "/api/run": post_run,
+POSTS = {"/api/leave": post_leave, "/api/delete": post_delete, "/api/start": post_start, "/api/stop-router": post_stop_router, "/api/run": post_run,
          "/api/answer": post_answer, "/api/control": post_control,
          "/api/desk": post_desk, "/api/models": post_models, "/api/offline": post_offline, "/api/shutdown": post_shutdown}
 GETS = {"/api/health": health, "/api/tasks": task_list}
@@ -1320,12 +1427,33 @@ class Handler(http.server.BaseHTTPRequestHandler):
                   "frame-ancestors 'none'")
         self.reply(200, page.encode(), "text/html; charset=utf-8", {"Content-Security-Policy": policy})
 
+    def stay(self, name):
+        """Stays connected while the page is open, so the app knows at once when it closes."""
+        if not session.join(name):
+            return self.reply(503, {"error": "The app is closing. Open it again in a moment."})
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            while not session.closing:
+                self.wfile.write(b".")
+                self.wfile.flush()
+                if select.select([self.connection], [], [], 5)[0]:
+                    break
+        except OSError:
+            pass
+        finally:
+            session.leave()
+
     def do_GET(self):
         path = self.path.partition("?")[0]
         if not self.allowed(api=path != "/"):
             return self.reply(403, {"error": "Not allowed."})
         if path == "/":
             return self.page()
+        if path.startswith("/api/alive/") and TASK_ID.fullmatch(path[11:]):
+            return self.stay(path[11:])
         if path in GETS:
             return self.guarded(GETS[path])
         parts = path.split("/")[2:]
@@ -1377,27 +1505,50 @@ class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
 
 
+def make_room():
+    """If the app is already running without a page, close it and take over. True when the port is free."""
+    base = f"http://localhost:{PORT}"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        page = opener.open(base + "/", timeout=5).read().decode()
+        token = re.search(r'name="?app-token"? content="([\w-]+)"', page)[1]
+        ask = urllib.request.Request(base + "/api/leave", b"{}", {"X-App-Token": token, "Origin": base})
+        if json.loads(opener.open(ask, timeout=5).read()).get("open") is not False:
+            return False
+    except (OSError, ValueError, TypeError):
+        return False
+    for _ in range(280):
+        if not port_open("127.0.0.1", PORT):
+            return True
+        time.sleep(0.25)
+    return False
+
+
 def main():
     show = "--no-window" not in sys.argv
     try:
         server = Server(("127.0.0.1", PORT), Handler)
     except OSError:
+        server = Server(("127.0.0.1", PORT), Handler) if make_room() else None
+    if not server:
         print(f"Port {PORT} is in use, so the app is probably already open.", flush=True)
         if show:
             open_page()
         return
+    session.begin()
     threading.Thread(target=queue.run, daemon=True).start()
     threading.Thread(target=watch.run, daemon=True).start()
     if offline.on:
         threading.Thread(target=reconnect, daemon=True).start()
     print(f"NOCA Control Panel is running at http://localhost:{PORT}/\n"
-          "Keep this window open. To stop everything, press Shut down on the page.", flush=True)
+          "This window closes by itself after you close the page. To stop NOCA as well, press Shut down on the page.", flush=True)
     if show:
         threading.Timer(0.5, open_page).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         hands.close()
+        offline.stop()
 
 
 if __name__ == "__main__":

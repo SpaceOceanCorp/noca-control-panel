@@ -7,6 +7,7 @@ import json
 import sys
 import tempfile
 import threading
+import time
 import tomllib
 import unittest
 from pathlib import Path
@@ -61,6 +62,7 @@ class Base(unittest.TestCase):
         for name, value in {"noca": self.noca.run, "noca_json": self.noca.json, "sandbox": lambda: "box",
                             "set_reply_limit": lambda: None, "queue": server.Queue(), "watch": server.Watch(),
                             "activity": server.Activity(), "quick_approve": self.quick,
+                            "session": server.Session(), "deleted": server.Deleted(Path(self.folder.name) / "deleted.json"),
                             "offline": server.Offline(Path(self.folder.name) / "offline.json")}.items():
             patch = mock.patch.object(server, name, value)
             patch.start()
@@ -419,6 +421,93 @@ class ShutdownTests(Base):
 MODEL = {"id": "llama3.1:8b", "from": "Ollama", "address": "http://127.0.0.1:11434", "tools": True, "vision": False}
 
 
+class DesktopHintTests(Base):
+    def test_connection_advice_only_after_start_could_not_help(self):
+        info = {**SETUP, "relay": True, "sandbox_ready": True}
+        with mock.patch.object(server, "desktop_open", lambda i: False), mock.patch.object(server, "port_open", lambda *a: False), \
+                mock.patch.object(server.setup, "get", lambda fresh=False: info), mock.patch.object(server.gateway, "get", lambda fresh=False: True), \
+                mock.patch.object(server.time, "sleep", lambda s: None):
+            self.assertFalse(server.health()["relay"])
+            server.wake_desktop(info)
+            self.assertTrue(server.health()["relay"])
+        server.wake_failed.clear()
+
+
+class SessionTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.quits = []
+        for name, value in {"quit_app": lambda wait=0.0: self.quits.append(wait),
+                            "in_container": lambda *a, **k: mock.Mock(returncode=0)}.items():
+            patch = mock.patch.object(server, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.noca.tasks = {i: {"task_id": i, "state": s, "original_query": i} for i, s in
+                           (("job-old", "completed"), ("job-wait", "awaiting_feedback"), ("mine", "running"))}
+        run = self.noca.run
+
+        def stopping(*args, **more):
+            if args[:2] == ("task", "stop"):
+                self.noca.tasks[args[-1][10:]]["state"] = "stopped"
+            return run(*args, **more)
+        patch = mock.patch.object(server, "noca", stopping)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def wait(self, test):
+        for _ in range(200):
+            if test():
+                return
+            time.sleep(0.01)
+        self.fail("took too long")
+
+    def test_start_clears_old_jobs_but_not_ones_from_elsewhere(self):
+        server.queue.add("left over", False)
+        server.session.begin()
+        self.wait(lambda: server.session.clean)
+        self.assertEqual([t["id"] for t in server.task_list()], ["mine"])
+        self.assertEqual(self.noca.tasks["mine"]["state"], "running")
+
+    def test_reload_keeps_jobs_and_a_new_page_clears_them(self):
+        self.assertTrue(server.session.join("a"))
+        server.session.leave()
+        server.session.join("a")
+        self.assertEqual(len(server.task_list()), 3)
+        server.session.join("b")  # a second window shares the jobs
+        self.assertTrue(server.session.clean)
+        server.session.leave()
+        server.session.leave()
+        server.session.join("c")
+        self.wait(lambda: server.session.clean)
+        self.assertEqual([t["id"] for t in server.task_list()], ["mine"])
+        self.assertEqual(self.quits, [])
+
+    def test_closing_the_last_page_stops_and_quits(self):
+        server.session.GRACE = 0.01
+        server.session.join("a")
+        server.session.leave()
+        self.wait(lambda: self.quits)
+        self.assertEqual(self.noca.tasks["job-wait"]["state"], "stopped")
+        self.assertFalse(server.session.join("a"))
+
+    def test_makes_room_only_without_a_page(self):
+        server.session.join("a")
+        self.assertEqual((server.post_leave({}), self.quits), ({"open": True}, []))
+        server.session.leave()
+        server.session.timer.cancel()
+        self.assertEqual((server.post_leave({}), self.quits), ({"open": False}, [0.5]))
+
+    def test_a_new_request_waits_until_the_list_is_clear(self):
+        server.session.clean = False
+        self.noca.tasks.clear()
+        job = server.queue.add("new", False)
+        self.assertTrue(server.queue.step())
+        self.assertEqual(self.noca.tasks, {})
+        server.session.clean = True
+        server.queue.step()
+        self.assertEqual(list(self.noca.tasks), [job])
+
+
 class OfflineTests(Base):
     def setUp(self):
         super().setUp()
@@ -510,6 +599,8 @@ class LocalModelTests(unittest.TestCase):
             return table[path]
         with mock.patch.object(local_models, "read", read):
             self.assertEqual(local_models.describe("o"), [{"id": "a", "size": 5, "tools": True, "vision": False}])
+            with self.assertRaises(local_models.LocalError):
+                local_models.describe("p", ollama=True)
             self.assertEqual(local_models.describe("p"), [{"id": "z", "size": None, "tools": None, "vision": None}])
 
     def test_sandbox_settings_come_out_as_they_went_in(self):

@@ -182,7 +182,8 @@ ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 
         <li>Jobs run one at a time, so extra ones wait in the queue.</li>
         <li>Auto-approve and the cost limit only work while this app is open.</li>
         <li><strong>Desktop</strong> shows NOCA's screen live. Click and type on it yourself at any time. Press <strong>Pause</strong> first if a job is using it.</li>
-        <li><strong>Shut down</strong> stops the job, closes NOCA's browser properly and forgets the key.</li>
+        <li>Closing this page stops unfinished jobs and clears the job list. Use <strong>Save report</strong> first for any answer you want to keep. Your key stays connected.</li>
+        <li><strong>Shut down</strong> also closes NOCA's browser properly and forgets the key.</li>
         <li><strong>Offline mode</strong> in Settings uses an AI model you have already downloaded.</li>
       </ul></div>
       <div><h3>More</h3><ul>
@@ -208,7 +209,7 @@ ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 
       <ul id="parts" class="parts"></ul>
       <p id="problem" class="msg" hidden></p>
       <p id="models" class="soft"></p>
-      <p id="noDesktop" class="ask" hidden>The NOCA desktop can't be reached. Check that its virtual machine is running, then press Start.</p>
+      <p id="noDesktop" class="ask" hidden>NOCA's desktop is off. Press Start to wake it. If that does not help, check that its virtual machine is running.</p>
       <div id="relay" class="ask" hidden>
         <p><strong>The NOCA desktop can't be reached.</strong> This can happen after a restart. Open PowerShell as administrator, run this line, then press Start again.</p>
         <pre>Restart-Service iphlpsvc</pre>
@@ -742,13 +743,23 @@ $('offBack').onclick = () => act($('offBack'), 'Switching…', async () => { sta
 $('desktop').onclick = () => { deskOpen = !(deskOpen && !$('deskPanel').hidden); helpOpen = settingsOpen = false; drawPanels(); };
 $('deskClose').onclick = () => { deskOpen = false; drawPanels(); };
 $('shutdown').onclick = () => {
-  if (!confirm("Shut down NOCA?\n\nThis stops any running job, closes NOCA's browser, disconnects your key and quits this app. Finished jobs are kept.")) return;
+  if (!confirm("Shut down NOCA?\n\nThis stops any running job, closes NOCA's browser, disconnects your key, clears the job list and quits this app. Use Save report first for any answer you want to keep.")) return;
   act($('shutdown'), 'Shutting down…', async () => {
     const r = await api('/api/shutdown', {}); off = true;
     document.querySelector('main').replaceChildren(el('p', r.left.length ? `The app has closed, but it could not stop ${r.left.join(' or ')}. You can close this window.` : 'NOCA is shut down. You can close this window.', 'card'));
     $('overall').textContent = 'Off'; $('overall').className = 'pill'; for (const b of document.querySelectorAll('header button')) b.hidden = true; window.close();
   });
 };
+// The app clears the job list once this page has closed. A reload keeps the same name, so it keeps the jobs.
+const visit = (() => { try { const v = sessionStorage.getItem('noca-visit') || crypto.randomUUID(); sessionStorage.setItem('noca-visit', v); return v; } catch { return 'visit-' + Math.random().toString(36).slice(2); } })();
+async function stay(){
+  while (!off){
+    try { const r = await fetch('/api/alive/' + visit, {headers:{'X-App-Token':token}, cache:'no-store'}), read = r.body.getReader(); while (!(await read.read()).done); } catch {}
+    await new Promise(r => setTimeout(r, 2000));
+  }
+}
+stay();
+window.addEventListener('beforeunload', e => { if (!off && jobs?.some(t => !DONE.includes(t.state))) e.preventDefault(); });
 async function tick(){
   if (off) return;
   if (!document.hidden && !busy){

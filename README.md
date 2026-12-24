@@ -77,7 +77,7 @@ The app finds your sandbox and virtual machine by itself. To change something, c
 - **Live screen:** what you type there goes to NOCA's desktop, not to the model. NOCA's later screenshots can still show it.
 - **Offline mode:** only accepts model programs on this computer. Websites still see what NOCA does on them.
 - **Cost limit:** this is an estimate, checked every few seconds while the app is open. A job can go a little over it. Set a spending limit with your provider too.
-- **Queue:** waiting jobs are kept in memory, so closing the app drops them. A job that has already started keeps running in NOCA.
+- **Closing the page:** about 30 seconds later, the app stops unfinished jobs, deletes their screenshots, clears the job list and quits. NOCA keeps its own text record. Your key stays connected until you press **Shut down**.
 
 ## What it changes in NOCA
 
