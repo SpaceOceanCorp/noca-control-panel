@@ -73,6 +73,10 @@ Copies also stay on your computer:
 | The app's browser storage | Requests you save |
 | Your downloads folder | Reports you save |
 
+### Can I turn off sending information to the model provider?
+
+No. The model has to see your requests and the screenshots to decide what to do next. The only way to keep them on your own computer is to have NOCA use a model that runs there. We have not tested that. Smaller local models are likely to be slower and make more mistakes, and websites would still see what NOCA does on them.
+
 ### Can I give it a password or other sensitive information?
 
 No. Do not type passwords, one-time codes, API keys, card numbers or private information into a request, a correction or an answer. It would go to your model provider, and copies would be kept in the places listed above. Your model key belongs only in **Settings**.
@@ -136,7 +140,7 @@ NOCA v0.0.2 has a bug with WSL2 and Docker Desktop. [NVIDIA/NOCA#121](https://gi
 
 ### My job seems stuck
 
-Look for a question waiting for your answer. If there is none, check **Activity** for the last thing it did. You can send a correction, or stop the job.
+Look for a question waiting for your answer. If there is none, check **Activity** for the last thing it did. You can tell NOCA something new, or stop the job.
 
 ### I closed the app. What happened to my jobs?
 

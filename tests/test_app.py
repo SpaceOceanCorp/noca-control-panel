@@ -235,6 +235,80 @@ class WatchTests(Base):
         self.assertFalse(server.watch.step())
 
 
+class MessageTests(Base):
+    def job(self, state, *requests):
+        self.noca.tasks["a"] = {"task_id": "a", "state": state, "requests": list(requests)}
+
+    def tell(self, text="look at About"):
+        return server.post_control({"id": "a", "action": "correct", "message": text})
+
+    def sent(self):
+        return [c[1] for c in self.noca.calls if c[0] == "task" and c[1] in ("inject", "start")]
+
+    def test_working_or_paused_job_gets_the_message_without_a_restart(self):
+        for state in ("running", "paused"):
+            self.noca.calls.clear()
+            self.job(state)
+            self.assertEqual(self.tell()["unsent"], 0)
+            self.assertEqual(self.sent(), ["inject"])
+
+    def test_message_replaces_an_open_question(self):
+        self.job("awaiting_feedback", {"id": "r1", "kind": "input", "status": "pending", "payload": {"question": "?"}})
+        self.tell()
+        self.assertEqual(self.sent(), ["inject", "start"])
+
+    def test_no_second_start_when_the_question_was_just_answered(self):
+        self.job("awaiting_feedback", {"id": "r1", "kind": "input", "status": "answered", "payload": {}})
+        self.tell()
+        self.assertEqual(self.sent(), ["inject"])
+
+    def test_message_waits_while_noca_is_planning(self):
+        self.job("starting")
+        self.tell("one")
+        self.assertEqual(self.tell("two")["unsent"], 2)
+        self.assertEqual(self.sent(), [])
+        self.noca.tasks["a"]["state"] = "running"
+        server.watch.step()
+        server.watch.step()
+        self.assertEqual(self.sent(), ["inject"])
+        self.assertIn("--message=one\n\ntwo", self.noca.calls[-1])
+
+    def test_message_is_kept_when_noca_is_not_ready_for_it(self):
+        self.job("running")
+        real = server.noca
+        def refuse(*args, **more):
+            if args[1] == "inject":
+                raise server.AppError("Error: invalid_control_state")
+            return real(*args, **more)
+        with mock.patch.object(server, "noca", refuse):
+            self.assertEqual(self.tell()["unsent"], 1)
+        server.watch.step()
+        self.assertEqual((self.sent(), server.task_view("a")["unsent"]), (["inject"], 0))
+
+    def test_recovery_question_and_ended_job_refuse_messages(self):
+        self.job("awaiting_feedback", {"id": "recovery-1", "kind": "input", "status": "pending", "payload": {}})
+        with self.assertRaises(server.AppError):
+            self.tell()
+        self.job("completed")
+        with self.assertRaises(server.AppError):
+            self.tell()
+        self.assertEqual(self.sent(), [])
+
+    def test_job_that_ends_first_says_so(self):
+        self.job("starting")
+        self.tell()
+        self.job("completed")
+        server.watch.step()
+        self.assertIn("before NOCA could read", server.task_view("a")["note"])
+        self.assertFalse(server.watch.step())
+
+    def test_queued_job_is_extended(self):
+        job = server.queue.add("check the site", False)
+        view = server.post_control({"id": job, "action": "correct", "message": "and the blog"})
+        self.assertEqual(view["query"], "check the site\n\nand the blog")
+        self.assertEqual(self.noca.calls, [])
+
+
 class DeleteTests(Base):
     def setUp(self):
         super().setUp()

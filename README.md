@@ -17,7 +17,7 @@ This is not an NVIDIA product and NVIDIA does not endorse it.
 - Pauses a job when its estimated cost reaches a limit you set.
 - Fills in example requests for common jobs.
 - Shows the steps, activity, screenshots and answer while a job runs.
-- Pauses, resumes, stops or corrects a running job.
+- Pauses, resumes or stops a job, takes new instructions while it runs, and runs follow-ups when it has finished.
 - Counts tokens and estimates the cost at list prices.
 - Saves requests you use often, sends notifications, saves a report of any job, and deletes past jobs from your list.
 

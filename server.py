@@ -328,10 +328,11 @@ class Watch:
 
     def __init__(self):
         self.lock, self.wake, self.jobs = threading.RLock(), threading.Event(), {}
+        self.moving = threading.RLock()  # one answer or message at a time, so a job is never started twice
 
     def get(self, task_id):
         with self.lock:
-            return dict(self.jobs.get(task_id) or {"auto": False, "limit": None, "note": "", "asks": False})
+            return dict(self.jobs.get(task_id) or {"auto": False, "limit": None, "note": "", "asks": False, "say": []})
 
     def set(self, task_id, **changes):
         with self.lock:
@@ -352,7 +353,7 @@ class Watch:
     def step(self):
         """Look after each watched job once. Returns False when there is nothing to watch."""
         with self.lock:
-            watched = [i for i, j in self.jobs.items() if j["auto"] or j["limit"]]
+            watched = [i for i, j in self.jobs.items() if j["auto"] or j["limit"] or j["say"]]
         if not watched:
             return False
         waiting = {j["id"] for j in queue.all() if j["state"] not in FINISHED}  # read before NOCA's own list
@@ -362,13 +363,37 @@ class Watch:
                 continue
             if states.get(task_id) in (None, *FINISHED):
                 with self.lock:
-                    self.jobs.pop(task_id, None)
+                    if self.jobs.pop(task_id, {}).get("say"):
+                        self.set(task_id, note="The job ended before NOCA could read your last message.")
+                continue
+            if self.get(task_id)["say"]:
+                try:
+                    self.deliver(task_id)
+                except AppError as error:
+                    self.set(task_id, say=[], note=f"Your message was not sent: {error}")
                 continue
             try:
                 self.look_after(task_id, states[task_id])
             except AppError as error:
                 self.set(task_id, auto=False, note=f"Auto-approve was turned off: {error}")
         return True
+
+    def deliver(self, task_id):
+        """Pass on the person's messages. They stay here while NOCA is planning, when it takes none."""
+        with self.moving:
+            say, now = self.get(task_id)["say"], task_view(task_id)
+            if not say or now["state"] == "starting" or any(q["recovery"] for q in now["questions"]):
+                return
+            try:
+                noca("task", "inject", sandbox(), f"--task-id={task_id}", "--message=" + "\n\n".join(say))
+            except AppError as error:
+                if any(code in str(error) for code in ("invalid_control_state", "control_pending")):
+                    return
+                raise
+            with self.lock:
+                self.set(task_id, say=self.get(task_id)["say"][len(say):], asks=False)
+            if now["questions"]:  # the message replaces the open question, so NOCA can go on
+                noca("task", "start", sandbox(), f"--task-id={task_id}", timeout=120)
 
     def look_after(self, task_id, state):
         job = self.get(task_id)
@@ -416,6 +441,16 @@ class Queue:
             self.jobs.append(job)
         self.wake.set()
         return job["id"]
+
+    def extend(self, task_id, text):
+        """Add to a job that has not started yet."""
+        with self.lock:
+            job = next((j for j in self.jobs if j["id"] == task_id and j["state"] == "queued"), None)
+            if job:
+                if len(job["query"]) + len(text) > 20000:
+                    raise AppError("That would make the request too long.")
+                job["query"] += "\n\n" + text
+            return bool(job)
 
     def find(self, task_id):
         with self.lock:
@@ -586,7 +621,7 @@ def shape_task(task_id, raw):
         "id": task_id, "query": raw.get("original_query") or "", "state": raw.get("state"),
         "calls": raw.get("used_requests") or 0, "steps": steps, "questions": questions,
         "auto": "all" if everything else "some" if watched["auto"] else "off",
-        "limit": watched["limit"], "note": watched["note"],
+        "limit": watched["limit"], "note": watched["note"], "unsent": len(watched["say"]),
         "answer": readable(final.get("conclusion") or ""),
         "checks": [{"text": r.get("requirement"), "status": r.get("status"),
                     "reason": readable(r.get("reason") or "")} for r in final.get("requirements") or []],
@@ -782,6 +817,11 @@ def post_run(body):
 
 
 def post_answer(body):
+    with watch.moving:
+        return send_answer(body)
+
+
+def send_answer(body):
     task_id = need_task(body)
     request_id = body.get("request")
     if not isinstance(request_id, str) or not TASK_ID.fullmatch(request_id):
@@ -814,7 +854,20 @@ def post_control(body):
     elif action == "auto":
         watch.set(task_id, auto=body.get("on") is True, note="")
     elif action == "correct":
-        noca("task", "inject", sandbox(), name, "--message=" + need_text(body, "message", 10000, "your correction"))
+        text = need_text(body, "message", 10000, "what you want to tell NOCA")
+        if not queue.extend(task_id, text):
+            now = task_view(task_id)
+            if now["state"] in FINISHED:
+                raise AppError("This job has ended. Send a follow-up instead.")
+            if any(q["recovery"] for q in now["questions"]):
+                raise AppError("Answer the question in the orange box first.")
+            with watch.lock:
+                watch.set(task_id, say=watch.get(task_id)["say"] + [text])
+            try:
+                watch.deliver(task_id)
+            except AppError:
+                watch.set(task_id, say=[])
+                raise
     else:
         raise AppError("Unknown action.")
     return task_view(task_id)

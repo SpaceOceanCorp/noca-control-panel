@@ -68,6 +68,7 @@ ol.steps div{overflow-wrap:anywhere}
 .activity{margin:0;padding:0;list-style:none;display:grid;align-content:start;gap:5px;font-size:14px}
 .activity li{display:grid;grid-template-columns:92px minmax(0,1fr);gap:10px;overflow-wrap:anywhere}
 .activity time{color:var(--soft);font-variant-numeric:tabular-nums}
+.tell{display:grid;gap:6px;border:1px solid var(--accent);border-radius:9px;padding:10px 12px}
 .correct{display:flex;gap:8px}.correct button{flex:none}
 ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 20px}
 #keyForm{display:grid;gap:10px}
@@ -128,6 +129,7 @@ ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 
         <li>For websites, say "in the browser" and give the full address.</li>
         <li>Ask for one thing at a time, and set a boundary such as "Check the first five pages only."</li>
         <li>Ask for proof, such as the page address for each problem it finds. NOCA can misread a page.</li>
+        <li>To guide a job, type in <strong>Tell NOCA something new</strong> at the top of the job. When it has finished, use the same box for a follow-up.</li>
         <li>Press Ctrl+Enter to run a job.</li>
       </ul></div>
       <div><h3>Time and cost</h3><ul>
@@ -198,6 +200,11 @@ ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 
       </div>
     </div>
     <p id="jobQuery" class="request"></p>
+    <form id="correctForm" class="tell">
+      <label for="correct" id="tellTitle">Tell NOCA something new</label>
+      <div class="correct"><input id="correct" type="text" maxlength="10000" autocomplete="off"><button class="main" id="correctBtn">Send</button></div>
+      <p id="said" class="soft" role="status" hidden></p>
+    </form>
     <p id="jobNote" class="note" hidden></p>
     <div id="questions"></div>
     <div class="tabs" id="tabs" role="group" aria-label="Job details">
@@ -212,7 +219,6 @@ ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 
     <div id="stepsBox" class="grow" tabindex="0" aria-label="Steps"><ol id="steps" class="steps"></ol><div id="checksBox"><h3>What NOCA checked</h3><ol id="checks" class="steps"></ol></div></div>
     <ol id="activity" class="grow activity" tabindex="0" aria-label="Activity"></ol>
     <p id="nothing" class="grow soft">Nothing to show yet. A job can take a minute to start.</p>
-    <form id="correctForm" class="correct"><input id="correct" type="text" aria-label="Correction for NOCA" placeholder="Correct or redirect this job"><button id="correctBtn">Send correction</button></form>
     <label class="check" id="jobAutoRow"><input type="checkbox" id="jobAuto"><span>Auto-approve browser and desktop actions for this job</span></label>
     <p class="soft"><span id="jobMode"></span> <span id="calls"></span></p>
   </section>
@@ -245,7 +251,7 @@ const EXAMPLES = [
 ];
 let current = null, view = null, state = null, settingsOpen = false, busy = false, asked = '', shotUrl = null, misses = 0;
 const picked = new Set();
-let helpOpen = false, down = 0, tab = '';
+let said = '', helpOpen = false, down = 0, tab = '';
 let jobs = null, shots = [], shotIndex = -1, shotShown = '', activity = null, keyNames = null;
 
 function el(tag, text, cls){ const n = document.createElement(tag); if (text != null) n.textContent = text; if (cls) n.className = cls; return n; }
@@ -393,7 +399,7 @@ function drawSave(){ $('save').textContent = stored('saved', []).includes($('que
 function fill(text){ $('query').value = text; $('query').focus(); drawSave(); }
 
 async function openJob(id){
-  current = id; view = null; asked = ''; shots = []; shotIndex = -1; shotShown = ''; activity = null; tab = ''; helpOpen = settingsOpen = false; $('activity').replaceChildren(); $('correct').value = '';
+  current = id; view = null; asked = ''; shots = []; shotIndex = -1; shotShown = ''; activity = null; tab = ''; helpOpen = settingsOpen = false; $('activity').replaceChildren(); $('correct').value = ''; said = '';
   for (const b of $('jobs').querySelectorAll('button')) b.setAttribute('aria-current', String(b.dataset.job === id));
   await loadJob();
 }
@@ -464,8 +470,11 @@ function drawJob(){
   for (const b of $('controls').children){ b.hidden = !show[b.dataset.act]; b.disabled = busy; }
   $('controls').hidden = done;
   $('after').hidden = !done; $('copy').hidden = !view.answer;
-  $('correctForm').hidden = done || s === 'queued'; $('correctBtn').disabled = busy || !live;
-  $('correctBtn').title = live ? '' : 'NOCA can take a correction while it is working.';
+  $('tellTitle').textContent = done ? 'Ask a follow-up, or give NOCA more to do' : s === 'queued' ? 'Add to this request before it starts' : 'Tell NOCA something new';
+  $('correct').placeholder = done ? 'For example: Now check the Contact page too' : 'For example: Skip the blog and only check the About page';
+  if (!busy) $('correctBtn').textContent = done ? 'Run follow-up' : 'Send';
+  $('correctBtn').disabled = busy || (done && !state?.ready);
+  $('said').textContent = view.unsent ? 'Saved. NOCA is busy planning and will get your message in a moment.' : said; $('said').hidden = !$('said').textContent;
   $('jobNote').textContent = view.note; $('jobNote').hidden = !view.note;
   $('jobAutoRow').hidden = done || view.auto === 'all' || s === 'queued'; $('jobAuto').disabled = busy;
   if (!busy) $('jobAuto').checked = view.auto === 'some';
@@ -552,14 +561,23 @@ $('notify').onchange = async () => {
   $('notify').checked = on; store('notify', on);
 };
 $('runForm').onsubmit = e => { e.preventDefault(); act($('runBtn'), 'Adding job…', async () => {
-  const r = await api('/api/run', {query: $('query').value, limit: $('limit').value ? Number($('limit').value) : null,
-    auto: $('auto').checked ? ($('autoAll').checked ? 'all' : 'some') : 'off'});
+  const r = await api('/api/run', {query: $('query').value, ...runOptions()});
   $('query').value = ''; drawSave(); $('autoAll').checked = false; await openJob(r.id); loadJobs();
 }); };
 $('controls').onclick = e => { const b = e.target.closest('button'); if (!b) return;
   act(b, 'One moment…', async () => { view = await api('/api/control', {id: view.id, action: b.dataset.act}); loadJobs(); }); };
-$('correctForm').onsubmit = e => { e.preventDefault(); act(e.submitter || e.target.querySelector('button'), 'Sending…', async () => {
-  view = await api('/api/control', {id: view.id, action:'correct', message: $('correct').value}); $('correct').value = ''; }); };
+// A finished job can't be reopened, so a follow-up is a new job that carries the earlier request and answer along.
+function followUp(text){
+  const short = (t, n) => t.length > n ? t.slice(0, n) + ' [shortened]' : t;
+  return `${text}\n\nThis is a follow-up to an earlier job. Use the details below only as background, and do not repeat finished work unless it is needed.\n\nEarlier request:\n${short(view.query, 3000)}\n\nEarlier result:\n${short(view.answer || 'None.', 5000)}`;
+}
+function runOptions(){ return {limit: $('limit').value ? Number($('limit').value) : null, auto: $('auto').checked ? ($('autoAll').checked ? 'all' : 'some') : 'off'}; }
+$('correctForm').onsubmit = e => { e.preventDefault(); const text = $('correct').value.trim(), done = DONE.includes(view.state); if (!text) return fail('Type what you want to tell NOCA first.');
+  act($('correctBtn'), 'Sending…', async () => {
+    if (done){ const r = await api('/api/run', {query: followUp(text), ...runOptions()}); $('autoAll').checked = false; await openJob(r.id); loadJobs(); return; }
+    const was = view.state; view = await api('/api/control', {id: view.id, action:'correct', message: text}); $('correct').value = '';
+    said = was === 'queued' ? 'Added to the request.' : was === 'paused' ? 'Sent. NOCA will use it when you press Resume.' : 'Sent. NOCA will change its plan at the next step.';
+  }); };
 
 async function tick(){
   if (!document.hidden && !busy){
