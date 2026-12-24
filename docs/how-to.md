@@ -7,8 +7,8 @@ New here? Set up NOCA first with the steps in the [README](../README.md). For qu
 ## Start it
 
 1. Run `python3 server.py`, or open the shortcut you made. The page opens at `http://localhost:8791`.
-2. Paste your API key and press **Start**.
-3. Wait for the green **Ready** at the top.
+2. Paste your API key and press **Start**. To skip this next time, turn on **Save my API key** first.
+3. Watch the steps on the right, and wait for the green **Ready** at the top. It can take a minute or two.
 
 Keep the terminal window open while you use the app. It closes by itself after you close the page. Opening `index.html` by itself does not work, because the page needs `server.py` running behind it.
 
@@ -52,13 +52,13 @@ NOCA's screenshots show whatever is on the screen, so use an account with limite
 3. Choose a model and press **Use this model**. The top of the page says **Ready, offline**.
 4. Start with a small job, such as one terminal command.
 
-NOCA needs a model that can use tools. Models that can't are marked "not usable". A model that can't see pictures can only try terminal jobs and reading web pages. Smaller models make more mistakes, so check the answer. To switch back, press **Go back to the online model**.
+NOCA needs a model that can use tools. Models that can't are marked "not usable". A model that can't see pictures can only try terminal jobs and reading web pages. Smaller models make more mistakes, so check the answer. To change between them later, press **Online** or **Offline** in **Settings**. The app won't switch while a job is active.
 
 ## Close or shut down
 
 **Close the page** when you are done for now. The app stops unfinished jobs, clears the job list and quits by itself. Your key stays connected, so the next start is quick. Use **Save report** first for any answer you want to keep.
 
-Press **Shut down** at the top to stop everything. It also closes NOCA's browser properly and forgets the key. The next start takes about a minute.
+Press **Shut down** at the top to stop everything. It also closes NOCA's browser properly and disconnects the key. A saved key stays saved. The next start takes about a minute.
 
 ## Choose how much it asks
 

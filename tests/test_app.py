@@ -4,6 +4,7 @@ NOCA itself is replaced by a stand-in, so nothing here costs money.
 """
 import http.client
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -15,6 +16,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import hands  # noqa: E402
+import key_store  # noqa: E402
 import local_models  # noqa: E402
 import local_settings  # noqa: E402
 import quick_approve  # noqa: E402
@@ -62,6 +64,7 @@ class Base(unittest.TestCase):
         for name, value in {"noca": self.noca.run, "noca_json": self.noca.json, "sandbox": lambda: "box",
                             "set_reply_limit": lambda: None, "queue": server.Queue(), "watch": server.Watch(),
                             "activity": server.Activity(), "quick_approve": self.quick,
+                            "key_store": key_store.KeyStore(Path(self.folder.name) / "key.json"), "progress": server.Progress(),
                             "session": server.Session(), "deleted": server.Deleted(Path(self.folder.name) / "deleted.json"),
                             "offline": server.Offline(Path(self.folder.name) / "offline.json")}.items():
             patch = mock.patch.object(server, name, value)
@@ -540,6 +543,14 @@ class OfflineTests(Base):
                                                "--model", "claude-opus-5-5"))
         self.assertEqual((server.offline.on, self.marks), (False, ["local", "local", "cloud"]))
 
+    def test_offline_switch_remembers_the_last_model(self):
+        with self.assertRaisesRegex(server.AppError, "Choose a model"):
+            server.post_offline({"on": True})
+        server.offline.save(model=MODEL)
+        with mock.patch.object(server, "start_all", lambda keys: {"started": True}):
+            self.assertEqual(server.post_offline({"on": True}), {"started": True})
+        self.assertTrue(server.offline.on)
+
     def test_refuses_unusable_model_and_busy_desktop(self):
         for name in ("g", "gone"):
             with self.assertRaises(server.AppError):
@@ -707,7 +718,68 @@ class ReplyLimitTests(unittest.TestCase):
         self.assertEqual(reply_limit.add_limit(new, 9), new)
 
 
-class StartTests(unittest.TestCase):
+class KeyTests(Base):
+    KEY = {"ANTHROPIC_API_KEY": "made-up-key-123"}
+
+    def setUp(self):
+        super().setUp()
+        self.checked, self.env, self.up = [], [], False
+
+        def noca(*args, timeout=45, env=None):
+            if args[:2] == ("router", "start"):
+                self.env.append(env.get("ANTHROPIC_API_KEY"))
+                self.up = True
+            return self.noca.run(*args)
+        for owner, name, value in ((server, "noca", noca), (server, "port_open", lambda *a: self.up), (server, "desktop_open", lambda i: True),
+                                   (server.setup, "get", lambda fresh=False: SETUP), (server.gateway, "get", lambda fresh=False: True),
+                                   (server, "check_key", lambda provider, key: self.checked.append(key)),
+                                   (key_store, "windows", lambda script, text: text[::-1])):
+            patch = mock.patch.object(owner, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_not_saved_unless_asked(self):
+        self.assertTrue(server.post_start({"keys": self.KEY})["ready"])
+        self.assertFalse(server.key_store.saved)
+        self.up = False
+        with self.assertRaisesRegex(server.AppError, "Paste your API key"):
+            server.post_start({})
+
+    def test_saved_key_starts_noca_and_never_reaches_the_page(self):
+        first = server.post_start({"keys": self.KEY, "save": True})
+        self.up, server.key_store.current = False, {}
+        again = server.post_start({})
+        self.assertEqual((self.checked, self.env), (["made-up-key-123"] * 2, ["made-up-key-123"] * 2))
+        self.assertTrue(again["key"]["saved"])
+        self.assertNotIn("made-up", json.dumps([first, again, server.progress.view()]))
+        self.assertEqual(server.key_store.path.stat().st_mode & 0o077, 0) if server.key_store.path.stat().st_uid == os.getuid() else None
+        self.assertEqual([s["state"] for s in server.progress.view()["steps"]], ["done"] * 6)
+
+    def test_switch_on_later_and_off_again(self):
+        with self.assertRaisesRegex(server.AppError, "Paste your key"):
+            server.post_key({"save": True})
+        server.post_start({"keys": self.KEY})
+        self.assertTrue(server.post_key({"save": True})["key"]["saved"])
+        self.assertEqual(server.key_store.load(), self.KEY)
+        self.assertFalse(server.post_key({"save": False})["key"]["saved"])
+        self.assertFalse(server.key_store.path.exists())
+
+    def test_damaged_key_file_is_explained(self):
+        server.key_store.path.write_text("{}")
+        with self.assertRaisesRegex(key_store.KeyStoreError, "Paste your key again"):
+            server.post_start({})
+        self.assertEqual(server.progress.view()["steps"][0]["state"], "failed")
+
+    def test_failed_step_is_shown(self):
+        with mock.patch.object(server, "check_key", side_effect=server.AppError("not accepted")):
+            with self.assertRaises(server.AppError):
+                server.post_start({"keys": self.KEY, "save": True})
+        steps = server.progress.view()["steps"]
+        self.assertEqual((steps[0]["state"], steps[0]["note"], steps[1]["state"]), ("failed", "not accepted", "waiting"))
+        self.assertFalse(server.key_store.saved)
+
+
+class StartTests(Base):
     def test_missing_key_is_explained(self):
         with mock.patch.object(server, "port_open", return_value=False), \
                 mock.patch.object(server.setup, "get", lambda fresh=False: SETUP):

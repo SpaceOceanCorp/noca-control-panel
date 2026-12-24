@@ -19,6 +19,8 @@ This is not an NVIDIA product and NVIDIA does not endorse it.
 - Shows NOCA's screen live, so you can click and type on it yourself.
 - Works offline with an AI model you have already downloaded, through Ollama, LM Studio, llama.cpp or a similar program.
 - Shuts everything down with one button.
+- Shows each startup step while NOCA starts.
+- Can save your API key, so you don't enter it each time.
 - Shows the steps, activity, screenshots and answer while a job runs.
 - Pauses, resumes or stops a job, takes new instructions while it runs, and runs follow-ups when it has finished.
 - Counts tokens and estimates the cost at list prices.
@@ -70,14 +72,14 @@ The app finds your sandbox and virtual machine by itself. To change something, c
 
 ## Safety
 
-- **Your API key:** the app passes it to NOCA's router and never saves or logs it. For Anthropic, it first checks the key with a free request.
+- **Your API key:** the app passes it to NOCA's router and never logs it. It saves the key only if you turn on **Save my API key**. On Windows with WSL, the saved key is encrypted with your Windows account. On other systems it is an unencrypted file that only your user account can open. Either way, programs running under your account could read it. Turning the switch off deletes it. For Anthropic, it first checks the key with a free request.
 - **Local only:** the page listens on `127.0.0.1` and refuses requests from other sites.
 - **Your data:** do not type passwords, codes, card numbers or private information. Everything you type, and NOCA's screenshots, go to your model provider unless offline mode is on, and copies are kept. See [where your information goes](docs/faq.md#what-leaves-my-computer). Keep private files off that machine.
 - **Approvals:** NOCA decides which actions need approval. **Auto-approve browser and desktop actions** answers those for you, and your choice is remembered. It can click, type and submit forms without asking, so say in your request what it must not do. Terminal commands have their own box, which clears after each job.
 - **Live screen:** what you type there goes to NOCA's desktop, not to the model. NOCA's later screenshots can still show it.
 - **Offline mode:** only accepts model programs on this computer. Websites still see what NOCA does on them.
 - **Cost limit:** this is an estimate, checked every few seconds while the app is open. A job can go a little over it. Set a spending limit with your provider too.
-- **Closing the page:** about 30 seconds later, the app stops unfinished jobs, deletes their screenshots, clears the job list and quits. NOCA keeps its own text record. Your key stays connected until you press **Shut down**.
+- **Closing the page:** about 30 seconds later, the app stops unfinished jobs, deletes their screenshots, clears the job list and quits. NOCA keeps its own text record. Your key stays connected until you press **Shut down**. A saved key stays saved.
 
 ## What it changes in NOCA
 

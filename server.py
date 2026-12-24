@@ -27,6 +27,7 @@ import webbrowser
 from pathlib import Path
 
 import local_models
+from key_store import KeyStore, KeyStoreError
 
 HERE = Path(__file__).resolve().parent
 TASK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -72,6 +73,7 @@ ORIGINS = {f"http://{h}" for h in HOSTS}
 STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") \
     / "noca-control-panel"
 DELETED_FILE, OFFLINE_FILE = STATE / "deleted.json", STATE / "offline.json"
+key_store = KeyStore(STATE / "key.json")
 LOCAL_PORT = int(CONFIG.get("local_port", 8792))
 
 
@@ -217,6 +219,8 @@ def health(fresh=False):
         value["problem"] = str(error)
     value["router"] = port_open("127.0.0.1", ROUTER_PORT)
     value["offline"] = offline.view()
+    value["key"] = {"saved": key_store.saved, "encrypted": key_store.encrypted, "held": bool(key_store.current)}
+    value["starting"] = start_lock.locked()
     value["ready"] = all(value[k] for k in ("gateway", "sandbox", "desktop", "router")) and \
         (not offline.on or value["offline"]["running"])
     return value
@@ -250,11 +254,13 @@ def wake_desktop(info):
     name = CONFIG.get("multipass_vm")
     program = next((p for p in map(shutil.which, MULTIPASS) if p), None)
     if name and program:
+        progress.say("Checking its virtual machine")
         try:
             subprocess.run([program, "start", name], capture_output=True, timeout=150, stdin=subprocess.DEVNULL)
         except (OSError, subprocess.TimeoutExpired):
             pass
     if info["vm"]:
+        progress.say("Starting its screen, browser and terminal")
         try:
             noca("vm", "services", "start", info["vm"], timeout=120)
         except AppError:
@@ -262,35 +268,109 @@ def wake_desktop(info):
     if not (name and program or info["vm"]):
         return
     for _ in range(20):
-        if desktop_open(info):
+        up = [label for label, port in zip(("screen", "browser", "terminal"), VM_PORTS) if service_open(info["host"], port)]
+        if len(up) == len(VM_PORTS):
             return
+        progress.say("Answering so far: " + (", ".join(up) or "nothing yet"))
         time.sleep(2)
     wake_failed.set()
 
 
-def start_all(keys):
+class Progress:
+    """What starting up is doing, step by step, for the page to show."""
+
+    def __init__(self):
+        self.lock, self.steps, self.began, self.ended = threading.Lock(), [], 0.0, 0.0
+
+    def begin(self, names):
+        with self.lock:
+            self.began, self.ended = time.monotonic(), 0.0
+            self.steps = [{"text": n, "state": "waiting", "note": "", "from": 0.0, "to": 0.0} for n in names]
+
+    def next(self, note=""):
+        """Finish the current step and move on to the one after it."""
+        with self.lock:
+            now = time.monotonic()
+            for step in self.steps:
+                if step["state"] == "working":
+                    step.update(state="done", to=now, note=note)
+                elif step["state"] == "waiting":
+                    step.update({"state": "working", "from": now})
+                    return
+
+    def say(self, note):
+        with self.lock:
+            for step in self.steps:
+                if step["state"] == "working":
+                    step["note"] = note
+
+    def end(self, error=""):
+        with self.lock:
+            self.ended = time.monotonic()
+            for step in self.steps:
+                if step["state"] == "working":
+                    step.update(state="failed" if error else "done", to=self.ended, note=error)
+
+    def view(self):
+        with self.lock:
+            now = self.ended or time.monotonic()
+            return {"running": start_lock.locked() and bool(self.steps), "seconds": round(now - self.began) if self.steps else 0,
+                    "steps": [{"text": s["text"], "state": s["state"], "note": s["note"],
+                               "seconds": round((s["to"] or now) - s["from"]) if s["from"] else None} for s in self.steps]}
+
+
+progress = Progress()
+
+
+def start_all(keys, save=False):
     if not start_lock.acquire(blocking=False):
         raise AppError("NOCA is already starting.")
     try:
+        progress.begin([])
         running = port_open("127.0.0.1", ROUTER_PORT)
         info = setup.get(fresh=True)
         needed = info["keys"]
         keys = {label: keys[label] for label in needed if keys.get(label)}
-        if (keys or not running) and len(keys) < len(needed):
+        stored = bool(needed) and key_store.saved and len(keys) < len(needed) and (bool(keys) or not running)
+        if (keys or not running) and len(keys) < len(needed) and not stored:
             missing = ", ".join(sorted(set(needed) - set(keys)))
             raise AppError(f"Paste your API key first ({missing}).")
+        connect = bool(keys) or not running
+        progress.begin([*(["Opening your saved key"] if stored else []), *(["Checking your key"] if needed and connect else []),
+                        *(["Finding your model on this computer"] if offline.on else []), "Starting the gateway",
+                        "Waking NOCA's desktop", "Connecting the model", "Testing the connection"])
+        progress.next()
+        if stored:
+            keys = {**{k: v for k, v in key_store.load().items() if k in needed}, **keys}
+            if len(keys) < len(needed):
+                raise AppError("Your saved key is not for this model. Paste your API key.")
+            progress.next()
         for label, key in keys.items():
             if not re.fullmatch(r"[\x21-\x7e]{8,400}", key):
                 raise AppError("That does not look like an API key.")
             check_key(needed[label], key)
+        if keys:
+            key_store.current = keys
+            if save:
+                progress.say("Saving your key")
+                key_store.save(keys)
+        if needed and connect:
+            progress.next()
         if offline.on:
             with offline.lock:
                 offline.connect()
+            progress.next()
         if not gateway.get(fresh=True):
             noca("gateway", "start", timeout=150)
+            progress.next()
+        else:
+            progress.next("Already on")
         if not desktop_open(info):
             wake_desktop(info)
-        if keys or not running:
+            progress.next("It did not answer" if wake_failed.is_set() else "")
+        else:
+            progress.next("Already on")
+        if connect:
             if running:
                 noca("router", "stop")
             unused = offline.missing_keys() if offline.on else {}
@@ -301,11 +381,19 @@ def start_all(keys):
             if port_open("127.0.0.1", ROUTER_PORT):
                 break
             time.sleep(0.5)
+        progress.next("" if connect else "Already on")
         state = health(fresh=True)
         if state["sandbox"] and state["router"]:
             noca("router", "probe", sandbox())
             set_reply_limit()
+        progress.end("" if state["ready"] else "NOCA is not ready yet. Check what is off under Settings.")
         return state
+    except (AppError, local_models.LocalError, KeyStoreError) as error:
+        progress.end(str(error))
+        raise
+    except Exception:
+        progress.end("Something went wrong.")
+        raise
     finally:
         start_lock.release()
 
@@ -486,9 +574,11 @@ def post_offline(body):
     if busy_job():
         raise AppError("Stop or finish the current job before you change models.")
     if body.get("on") is True:
-        if not isinstance(body.get("model"), str) or not isinstance(body.get("address"), str):
+        last = offline.saved.get("model") or {}
+        model, address = body.get("model", last.get("id")), body.get("address", last.get("address"))
+        if not isinstance(model, str) or not isinstance(address, str):
             raise AppError("Choose a model first.")
-        offline.switch_on(body["model"], body["address"])
+        offline.switch_on(model, address)
         if not port_open("127.0.0.1", ROUTER_PORT):
             return start_all({})
         noca("router", "probe", sandbox())
@@ -498,6 +588,8 @@ def post_offline(body):
             noca("router", "probe", sandbox())
             setup.get(fresh=True)
             set_reply_limit()
+        elif key_store.saved:
+            return start_all({})
     return health(fresh=True)
 
 
@@ -1098,10 +1190,22 @@ def post_start(body):
     keys = body.get("keys") or {}
     if not isinstance(keys, dict) or not all(isinstance(v, str) for v in keys.values()):
         raise AppError("That does not look like an API key.")
-    return start_all({k: v.strip() for k, v in keys.items()})
+    return start_all({k: v.strip() for k, v in keys.items()}, save=body.get("save") is True)
+
+
+def post_key(body):
+    """Turn saving the key on or off. Turning it off deletes the saved key at once."""
+    if body.get("save") is not True:
+        key_store.forget()
+    elif key_store.current:
+        key_store.save(key_store.current)
+    else:
+        raise AppError("Paste your key in the box, then press Start or Replace key. It will be saved then.")
+    return health()
 
 
 def post_stop_router(_body):
+    key_store.current = {}
     noca("router", "stop")
     return health()
 
@@ -1370,10 +1474,10 @@ def post_delete(body):
     return {"deleted": count}
 
 
-POSTS = {"/api/leave": post_leave, "/api/delete": post_delete, "/api/start": post_start, "/api/stop-router": post_stop_router, "/api/run": post_run,
+POSTS = {"/api/key": post_key, "/api/leave": post_leave, "/api/delete": post_delete, "/api/start": post_start, "/api/stop-router": post_stop_router, "/api/run": post_run,
          "/api/answer": post_answer, "/api/control": post_control,
          "/api/desk": post_desk, "/api/models": post_models, "/api/offline": post_offline, "/api/shutdown": post_shutdown}
-GETS = {"/api/health": health, "/api/tasks": task_list}
+GETS = {"/api/health": health, "/api/progress": progress.view, "/api/tasks": task_list}
 JOB_GETS = {"task": task_view, "activity": activity.get, "shots": screenshots}
 
 
@@ -1413,7 +1517,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def guarded(self, work):
         try:
             self.reply(200, work())
-        except (AppError, local_models.LocalError) as error:
+        except (AppError, local_models.LocalError, KeyStoreError) as error:
             self.reply(400, {"error": str(error)})
         except Exception as error:  # keep the page alive and avoid leaking details
             print("error:", type(error).__name__, flush=True)

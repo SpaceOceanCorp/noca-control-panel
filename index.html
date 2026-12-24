@@ -70,6 +70,19 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border:1px 
 .request{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;color:var(--soft)}
 .head{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .head h2{margin-right:auto}
+#jobsBox,#startup{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px}
+#jobsBox[hidden],#startup[hidden]{display:none}
+#startupSteps{list-style:none;margin:0;padding:0;display:grid;align-content:start;gap:12px}
+#startupSteps li{display:grid;gap:1px;padding-left:12px;border-left:4px solid var(--line);overflow-wrap:anywhere}
+#startupSteps .waiting strong{color:var(--soft);font-weight:400}
+#startupSteps .done{border-color:var(--good)}
+#startupSteps .failed{border-color:var(--bad)}
+#startupSteps .working{border-color:var(--accent)}
+#startupSteps .working strong{animation:fade 1.3s ease-in-out infinite alternate}
+.switch{display:flex;gap:0}
+.switch button{min-width:110px;border-radius:7px 0 0 7px}
+.switch button+button{border-radius:0 7px 7px 0;border-left:0}
+.switch button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--on)}
 .offline{display:grid;gap:8px;border-top:1px solid var(--line);padding-top:12px}
 .offline .correct select{flex:1;min-width:0}
 #liveBox,#deskSlot{display:flex;min-height:0}
@@ -183,7 +196,7 @@ ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 
         <li>Auto-approve and the cost limit only work while this app is open.</li>
         <li><strong>Desktop</strong> shows NOCA's screen live. Click and type on it yourself at any time. Press <strong>Pause</strong> first if a job is using it.</li>
         <li>Closing this page stops unfinished jobs and clears the job list. Use <strong>Save report</strong> first for any answer you want to keep. Your key stays connected.</li>
-        <li><strong>Shut down</strong> also closes NOCA's browser properly and forgets the key.</li>
+        <li><strong>Shut down</strong> also closes NOCA's browser properly and disconnects the key.</li>
         <li><strong>Offline mode</strong> in Settings uses an AI model you have already downloaded.</li>
       </ul></div>
       <div><h3>More</h3><ul>
@@ -216,16 +229,18 @@ ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 
       </div>
       <form id="keyForm">
         <div id="keys"></div>
-        <p class="soft" id="keyHelp">Used only to start NOCA. This app never saves it, so you'll enter it again after a restart.</p>
+        <label class="check"><input type="checkbox" id="keepKey" role="switch"><span><strong>Save my API key</strong> <span id="keepHow" class="soft"></span></span></label>
+        <p class="soft" id="keyHelp"></p>
         <div class="row">
           <button class="main" id="startBtn">Start</button>
           <button type="button" id="routerStop" hidden>Disconnect the key</button>
         </div>
       </form>
       <section aria-labelledby="offTitle" class="offline">
-        <h3 id="offTitle">Offline mode</h3>
+        <h3 id="offTitle">Where the AI runs</h3>
+        <div class="switch" role="group" aria-labelledby="offTitle"><button type="button" id="goOnline">Online</button><button type="button" id="goOffline">Offline</button></div>
         <p id="offNow" class="soft"></p>
-        <div class="row"><button type="button" id="offFind">Find models on this computer</button><button type="button" id="offBack" hidden>Go back to the online model</button></div>
+        <div class="row"><button type="button" id="offFind">Find models on this computer</button></div>
         <div id="offPick" hidden>
           <label for="offModel">Model</label>
           <div class="correct"><select id="offModel"></select><button type="button" class="main" id="offUse">Use this model</button></div>
@@ -280,11 +295,19 @@ ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 
   </section>
 
   <aside class="card" aria-labelledby="jobsTitle">
+    <section id="startup" hidden aria-labelledby="startupTitle">
+      <h2 id="startupTitle">Starting NOCA</h2>
+      <p id="startupSays" class="soft"></p>
+      <ol id="startupSteps" class="grow"></ol>
+      <button type="button" id="startupClose" hidden>Show jobs</button>
+    </section>
+    <div id="jobsBox">
     <h2 id="jobsTitle">Jobs</h2>
     <input id="find" type="text" placeholder="Search jobs" aria-label="Search jobs">
     <button type="button" id="deleteAll" hidden>Delete past jobs</button>
     <p id="noJobs" class="soft">Your jobs will be listed here.</p>
     <div id="jobs" class="jobs grow"></div>
+    </div>
   </aside>
 </main>
 
@@ -368,10 +391,10 @@ function drawHealth(){
   $('setupTitle').textContent = setup ? 'Settings: start NOCA' : 'Settings';
   $('routerStop').hidden = !state.router || !!state.offline?.on;
   $('relay').hidden = state.desktop || !state.relay;
-  $('noDesktop').hidden = state.desktop || state.relay || !state.vm;
+  $('noDesktop').hidden = state.desktop || state.relay || !state.vm || !!state.starting || following;
   $('problem').textContent = state.problem || ''; $('problem').hidden = !state.problem;
   $('models').textContent = state.models.length ? 'Model: ' + state.models.join(', ') : '';
-  drawKeys();
+  drawKeys(); drawKeep(); if (state.starting) followStart();
   if (!busy) $('startBtn').textContent = state.router ? (setup ? 'Start' : 'Replace key') : 'Start';
   $('parts').replaceChildren(...[['Gateway',state.gateway],['Agent',state.sandbox],['Desktop',state.desktop],['Model connection',state.router]]
     .map(([name, ok]) => el('li', name + ': ' + (ok ? 'on' : 'off'), 'pill ' + (ok ? 'good' : 'bad'))));
@@ -399,6 +422,36 @@ function drawTabs(){
   for (const [name, id] of [['live','liveBox'],['answer','answerBox'],['screen','screenBox'],['steps','stepsBox'],['activity','activity']]) $(id).hidden = name !== show;
   $('nothing').hidden = !!show;
 }
+// The switch follows what is really saved, but keeps a tick that is waiting for the next Start.
+let keepSeen = null;
+function drawKeep(){
+  const k = state.key || {}, needs = state.keys.length > 0; $('keepKey').closest('label').hidden = !needs && !k.saved; $('startBtn').hidden = !needs && state.ready;
+  if (k.saved !== keepSeen){ keepSeen = k.saved; $('keepKey').checked = !!k.saved; }
+  $('keepHow').textContent = k.encrypted ? 'on this computer, encrypted with your Windows account. Programs running under your account could still use it.' : 'on this computer, in a file only your user account can open. It is not encrypted.';
+  $('keyHelp').textContent = !needs ? 'Offline mode needs no API key.' : k.saved ? (state.ready ? 'Your key is saved. Only type here to replace it.' : 'Your key is saved, so leave the box empty and press Start.') : $('keepKey').checked ? 'Your key will be saved when you press the button below.' : 'Your key is used only to start NOCA. It is not saved, so you will enter it again after you shut down.';
+  for (const i of $('keys').querySelectorAll('input')) i.placeholder = k.saved ? 'Saved' : '';
+}
+// What starting up is doing, on the right, until NOCA is ready.
+let following = false;
+async function followStart(){
+  if (following) return; following = true; $('noDesktop').hidden = true; let p = null;
+  for (let i = 0; !off; i++){
+    try { p = await api('/api/progress'); } catch { break; }
+    if (p.steps.length){ drawStart(p); if (!p.running) break; } else if (i > 3 && !p.running) break;
+    await new Promise(r => setTimeout(r, 800));
+  }
+  following = false;
+  const failed = p?.steps.some(s => s.state === 'failed'); if (!failed) setTimeout(() => { if (!following) showStart(false); }, 6000);
+}
+function showStart(on){ $('startup').hidden = !on; $('jobsBox').hidden = on; }
+const span = n => n < 60 ? `${n} s` : `${Math.floor(n / 60)} min ${n % 60} s`;
+function drawStart(p){
+  const failed = p.steps.some(s => s.state === 'failed'); showStart(true);
+  $('startupTitle').textContent = p.running ? 'Starting NOCA' : failed ? 'NOCA did not start' : 'NOCA is ready';
+  $('startupSays').textContent = p.running ? `${span(p.seconds)} so far. It can take a minute or two.` : `Took ${span(p.seconds)}.`;
+  $('startupClose').hidden = p.running;
+  $('startupSteps').replaceChildren(...p.steps.map(s => { const li = el('li', null, s.state); li.append(el('strong', s.text), el('span', [{waiting:'Not yet', working:'Working', done:'Done', failed:'Failed'}[s.state], s.seconds != null ? span(s.seconds) : ''].filter(Boolean).join(' · '), 'soft')); if (s.note) li.append(el('span', s.note, 'soft')); return li; }));
+}
 function drawKeys(){
   const names = JSON.stringify(state.keys); if (names === keyNames) return; keyNames = names;
   $('keys').replaceChildren(...state.keys.flatMap((name, i) => {
@@ -409,9 +462,9 @@ function drawKeys(){
 }
 let found = [];
 function drawOffline(){
-  const o = state.offline || {}; $('offBack').hidden = !o.on;
-  $('offNow').textContent = o.on ? `On. NOCA uses ${o.model} on this computer, so your requests and screenshots are not sent to a model provider. Websites NOCA opens still use the internet.`
-    : 'Off. Use an AI model you have already downloaded, so your requests and screenshots stay on this computer. Smaller models are slower and make more mistakes.';
+  const o = state.offline || {}; $('goOnline').setAttribute('aria-pressed', String(!o.on)); $('goOffline').setAttribute('aria-pressed', String(!!o.on));
+  $('offNow').textContent = o.on ? `Offline. NOCA uses ${o.model} on this computer, so your requests and screenshots are not sent to a model provider. Websites NOCA opens still use the internet.`
+    : `Online. NOCA uses ${(state.models || []).join(', ') || 'your provider'} with your API key. Offline uses ${o.model || 'a model you have already downloaded'}, so your requests and screenshots stay on this computer, but smaller models make more mistakes.`;
   $('sendsTo').textContent = o.on ? 'Offline mode is on, so no model provider gets this, but copies are kept on this computer.' : "What you type and NOCA's screenshots go to your model provider, and copies are kept.";
 }
 function drawFound(){
@@ -638,13 +691,19 @@ $('settings').onclick = () => {
 $('help').onclick = $('helpClose').onclick = () => { helpOpen = !helpOpen; drawPanels(); };
 $('where').onclick = () => { helpOpen = true; drawPanels(); };
 $('tabs').onclick = e => { const b = e.target.closest('button'); if (!b) return; tab = b.dataset.tab; drawTabs(); if (tab === 'activity') $('activity').scrollTop = $('activity').scrollHeight; };
-$('keyForm').onsubmit = e => { e.preventDefault(); act($('startBtn'), 'Starting…', async () => {
+$('keyForm').onsubmit = e => { e.preventDefault(); act($('startBtn'), 'Starting…', async () => { setTimeout(followStart, 300);
   const inputs = [...$('keys').querySelectorAll('input')], keys = {};
   for (const i of inputs) if (i.value.trim()) keys[i.dataset.key] = i.value;
   if (state?.ready && !Object.keys(keys).length) throw new Error('Paste the new API key first.');
-  state = await api('/api/start', {keys}); for (const i of inputs) i.value = '';
+  state = await api('/api/start', {keys, save: $('keepKey').checked}); for (const i of inputs) i.value = '';
   if (state.ready){ settingsOpen = false; $('query').focus(); }
 }); };
+$('startupClose').onclick = () => showStart(false);
+$('keepKey').onchange = () => {
+  const on = $('keepKey').checked, typed = [...$('keys').querySelectorAll('input')].some(i => i.value.trim());
+  if (on ? !typed && state?.key?.held : state?.key?.saved) act($('startBtn'), on ? 'Saving…' : 'Deleting the saved key…', async () => { keepSeen = null; state = await api('/api/key', {save: on}); });
+  else drawKeep();
+};
 $('routerStop').onclick = () => act($('routerStop'), 'Disconnecting…', async () => { state = await api('/api/stop-router', {}); settingsOpen = false; });
 $('example').onchange = () => { const v = $('example').value; $('example').value = ''; const text = v[0] === 's' ? stored('saved', [])[v.slice(1)] : EXAMPLES[v]?.[1]; if (text) fill(text); };
 $('query').oninput = drawSave;
@@ -744,12 +803,13 @@ async function findModels(address){ const r = await api('/api/models', address =
 $('offFind').onclick = () => act($('offFind'), 'Looking…', () => findModels());
 $('offLink').onclick = () => act($('offLink'), 'Linking…', () => findModels($('offAddress').value));
 $('offModel').onchange = aboutFound;
-$('offUse').onclick = () => { const m = found[$('offModel').value]; if (m) act($('offUse'), 'Switching…', async () => { state = await api('/api/offline', {on: true, model: m.id, address: m.address}); found = []; drawFound(); }); };
-$('offBack').onclick = () => act($('offBack'), 'Switching…', async () => { state = await api('/api/offline', {on: false}); });
+$('offUse').onclick = () => { const m = found[$('offModel').value]; if (m) act($('offUse'), 'Switching…', async () => { setTimeout(followStart, 600); state = await api('/api/offline', {on: true, model: m.id, address: m.address}); found = []; drawFound(); }); };
+$('goOnline').onclick = () => { if (state?.offline?.on) act($('goOnline'), 'Switching…', async () => { setTimeout(followStart, 600); state = await api('/api/offline', {on: false}); if (!state.ready) throw new Error('Paste your API key and press Start to go online.'); }); };
+$('goOffline').onclick = () => { if (state?.offline?.on) return; if (state?.offline?.model) act($('goOffline'), 'Switching…', async () => { setTimeout(followStart, 600); state = await api('/api/offline', {on: true}); }); else $('offFind').click(); };
 $('desktop').onclick = () => { deskOpen = !(deskOpen && !$('deskPanel').hidden); helpOpen = settingsOpen = false; drawPanels(); };
 $('deskClose').onclick = () => { deskOpen = false; drawPanels(); };
 $('shutdown').onclick = () => {
-  if (!confirm("Shut down NOCA?\n\nThis stops any running job, closes NOCA's browser, disconnects your key, clears the job list and quits this app. Use Save report first for any answer you want to keep.")) return;
+  if (!confirm("Shut down NOCA?\n\nThis stops any running job, closes NOCA's browser, disconnects your key (a saved key stays saved), clears the job list and quits this app. Use Save report first for any answer you want to keep.")) return;
   act($('shutdown'), 'Shutting down…', async () => {
     const r = await api('/api/shutdown', {}); off = true;
     document.querySelector('main').replaceChildren(el('p', r.left.length ? `The app has closed, but it could not stop ${r.left.join(' or ')}. You can close this window.` : 'NOCA is shut down. You can close this window.', 'card'));

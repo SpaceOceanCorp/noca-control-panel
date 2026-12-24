@@ -50,7 +50,11 @@ Not directly. NOCA uses an API key, which is billed separately. Some Claude plan
 
 ### Is my API key saved?
 
-Not by this app. It passes the key to NOCA's router, so you enter it again after a restart. The key box always looks empty, even when a key is in use. **Model connection: on** in Settings means NOCA is connected.
+Only if you turn on **Save my API key** in **Settings**. It is off to begin with, so you enter the key again after you shut down.
+
+On Windows with WSL, the saved key is encrypted with your Windows account. On Mac and Linux, it is an unencrypted file that only your user account can open. Programs running under your account could still use it, so leave this off on a shared account. Turning the switch off deletes the saved key straight away.
+
+The page never shows the key. The key box always looks empty, even when a key is in use. **Model connection: on** in Settings means NOCA is connected.
 
 ### Can NOCA see my own files or screen?
 
