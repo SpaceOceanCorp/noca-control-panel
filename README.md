@@ -11,6 +11,8 @@ Made by Space Ocean. This is not an NVIDIA product and NVIDIA does not endorse i
 
 <img src="docs/screenshot.png" alt="NOCA Control Panel showing a finished job with its answer, steps, activity and estimated cost" width="800">
 
+**[How to use it, with example requests](docs/how-to.md)** · **[FAQ](docs/faq.md)**
+
 ## What it does
 
 - Starts NOCA's gateway and model router, and checks that every part is working.
