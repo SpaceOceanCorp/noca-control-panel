@@ -62,6 +62,8 @@ REPLY_LIMIT = int(CONFIG.get("reply_limit", 16000))
 TOKEN = secrets.token_urlsafe(32)
 HOSTS = {f"localhost:{PORT}", f"127.0.0.1:{PORT}"}
 ORIGINS = {f"http://{h}" for h in HOSTS}
+DELETED_FILE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") \
+    / "noca-control-panel" / "deleted.json"
 
 
 # ---------------------------------------------------------------- NOCA itself
@@ -351,6 +353,12 @@ class Queue:
                     return True
         return False
 
+    def forget(self, ids):
+        with self.lock:
+            before = len(self.jobs)
+            self.jobs = [j for j in self.jobs if j["id"] not in ids or j["state"] not in FINISHED]
+            return before - len(self.jobs)
+
     def step(self):
         """Start the next job if the desktop is free. Returns False when nothing is waiting."""
         if not any(j["state"] == "queued" for j in self.all()):
@@ -399,9 +407,50 @@ def busy_job(ignore=None):
                  and t.get("state") in ("starting", "running", "awaiting_feedback")), None)
 
 
+class Deleted:
+    """Remembers which jobs were deleted, because NOCA 0.0.2 cannot delete its own record of a job."""
+
+    def __init__(self, path=DELETED_FILE):
+        self.path, self.lock = path, threading.Lock()
+
+    def ids(self):
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return set()
+        return {i for i in data if isinstance(i, str)} if isinstance(data, list) else set()
+
+    def add(self, ids):
+        with self.lock:
+            everything = sorted(self.ids() | set(ids))
+            try:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                temporary = self.path.with_suffix(".tmp")
+                temporary.write_text(json.dumps(everything), encoding="utf-8")
+                temporary.replace(self.path)
+            except OSError:
+                raise AppError("Could not save the change to your job list.") from None
+
+
+deleted = Deleted()
+
+
+def delete_jobs(ids):
+    """Delete finished jobs' screenshots for good and drop the jobs from the list."""
+    past = {t.get("task_id") for t in raw_tasks() if t.get("state") in FINISHED} & set(ids)
+    if past:
+        done = in_container("sh", "-c", 'for id; do rm -f -- "/app/.noca_runs/workspace/$id/artifacts/"*.png '
+                            '|| exit 1; done', "sh", *sorted(past))
+        if done.returncode:
+            raise AppError("Could not delete the screenshots, so nothing was removed from the list.")
+        deleted.add(past)
+    return len(past) + queue.forget(ids)
+
+
 def task_list():
+    gone = deleted.ids()
     known = [{"id": t.get("task_id"), "state": t.get("state"), "query": t.get("original_query") or ""}
-             for t in raw_tasks()]
+             for t in raw_tasks() if t.get("task_id") not in gone or t.get("state") not in FINISHED]
     ids = {t["id"] for t in known}
     return known + [{"id": j["id"], "state": j["state"], "query": j["query"]}
                     for j in queue.all() if j["id"] not in ids]
@@ -634,7 +683,17 @@ def post_control(body):
     return task_view(task_id)
 
 
-POSTS = {"/api/start": post_start, "/api/stop-router": post_stop_router, "/api/run": post_run,
+def post_delete(body):
+    ids = body.get("ids")
+    if not isinstance(ids, list) or not 0 < len(ids) <= 500:
+        raise AppError("Choose a job to delete first.")
+    count = delete_jobs([need_task({"id": i}) for i in ids])
+    if not count:
+        raise AppError("Only finished, failed or stopped jobs can be deleted.")
+    return {"deleted": count}
+
+
+POSTS = {"/api/delete": post_delete, "/api/start": post_start, "/api/stop-router": post_stop_router, "/api/run": post_run,
          "/api/answer": post_answer, "/api/control": post_control}
 GETS = {"/api/health": health, "/api/tasks": task_list}
 JOB_GETS = {"task": task_view, "activity": activity.get, "shots": screenshots}

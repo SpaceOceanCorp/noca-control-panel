@@ -21,7 +21,7 @@ Made by Space Ocean. This is not an NVIDIA product and NVIDIA does not endorse i
 - Shows the steps, activity, screenshots and answer while a job runs.
 - Pauses, resumes, stops or corrects a running job.
 - Counts tokens and estimates the cost at list prices.
-- Saves requests you use often, sends notifications, and saves a report of any job.
+- Saves requests you use often, sends notifications, saves a report of any job, and deletes past jobs from your list.
 
 It uses only the Python standard library, so there is nothing else to install.
 

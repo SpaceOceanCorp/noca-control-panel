@@ -103,6 +103,7 @@ Websites can contain text written to trick an AI. Read each approval before you 
 - **Save this request** keeps a request you use often.
 - **Use this request again** copies an old job's request into the box.
 - **Save report** downloads the request, answer, steps, activity and cost as a text file.
+- **Delete job** and **Delete past jobs** clear old work from your list. Screenshots are deleted for good.
 - **Notify me when a job finishes or needs me** is under **Settings**.
 
 ## Keep the cost down

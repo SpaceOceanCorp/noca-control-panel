@@ -5,6 +5,7 @@ NOCA itself is replaced by a stand-in, so nothing here costs money.
 import http.client
 import json
 import sys
+import tempfile
 import threading
 import tomllib
 import unittest
@@ -113,6 +114,53 @@ class QueueTests(Base):
         server.queue.step()
         self.assertIn("--query=--approve-tools", self.noca.calls[-1])
         self.assertNotIn("--approve-tools", self.noca.calls[-1])
+
+
+class DeleteTests(Base):
+    def setUp(self):
+        super().setUp()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.commands, self.result = [], mock.Mock(returncode=0)
+        for name, value in {"deleted": server.Deleted(Path(folder.name) / "state" / "deleted.json"),
+                            "in_container": lambda *a, **k: self.commands.append(a) or self.result}.items():
+            patch = mock.patch.object(server, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.noca.tasks = {n: {"task_id": n, "state": s} for n, s in
+                           {"old": "completed", "bad": "failed", "live": "running", "held": "paused"}.items()}
+
+    def shown(self):
+        return [t["id"] for t in server.task_list()]
+
+    def test_only_past_jobs_are_deleted(self):
+        self.assertEqual(server.post_delete({"ids": ["old", "live", "held", "unknown"]}), {"deleted": 1})
+        self.assertEqual(self.shown(), ["bad", "live", "held"])
+        self.assertEqual(self.commands[0][4:], ("old",))
+        with self.assertRaises(server.AppError):
+            server.post_delete({"ids": ["live"]})
+
+    def test_deleted_jobs_stay_gone_after_a_restart(self):
+        server.post_delete({"ids": ["old"]})
+        self.assertEqual(server.Deleted(server.deleted.path).ids(), {"old"})
+
+    def test_job_stays_listed_when_screenshots_cannot_be_deleted(self):
+        self.result.returncode = 1
+        with self.assertRaises(server.AppError):
+            server.post_delete({"ids": ["old"]})
+        self.assertIn("old", self.shown())
+
+    def test_unsafe_names_are_refused(self):
+        for bad in ("../x", "-rf", "a/b", "", None, "."):
+            with self.assertRaises(server.AppError):
+                server.post_delete({"ids": ["old", bad]})
+        self.assertEqual(self.commands, [])
+
+    def test_cancelled_queue_job_can_be_deleted(self):
+        job = server.queue.add("one", False)
+        server.queue.cancel(job)
+        server.post_delete({"ids": [job]})
+        self.assertNotIn(job, self.shown())
 
 
 class ActivityTests(Base):
