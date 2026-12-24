@@ -15,7 +15,7 @@ Keep the terminal window open while you use the app. It closes by itself after y
 ## Run your first job
 
 1. Open **Fill in an example** and choose **Look at the desktop**. It only takes a screenshot and describes it.
-2. Leave **Auto-approve** unticked for now, so you can see what NOCA asks.
+2. **Auto-approve browser and desktop actions** is already ticked. Untick it if you want to see and approve each action.
 3. Press **Run**. A job can take about 20 seconds to start.
 4. Read the answer. The steps, screenshots, activity and estimated cost are below it.
 
@@ -64,8 +64,8 @@ Press **Shut down** at the top to stop everything. It also closes NOCA's browser
 
 | Setting | Good for |
 |---|---|
-| Nothing ticked | Your first jobs, and anything new |
-| **Auto-approve browser and desktop actions** | Reading and checking websites you trust. It still asks before terminal commands |
+| Nothing ticked | Anything new, or a site where a wrong click would matter |
+| **Auto-approve browser and desktop actions** (the default) | Reading and checking websites you trust. It still asks before terminal commands |
 | **Auto-approve terminal commands too** | Only jobs you would be happy to leave alone. It does everything without asking |
 
 A website check can ask dozens of times without auto-approve. With it on, NOCA can also click and type without asking, so say what it must not do.

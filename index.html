@@ -835,7 +835,8 @@ async function tick(){
   setTimeout(tick, 4000);
 }
 $('notify').checked = wantsNotice(); drawSaved();
-$('auto').checked = stored('auto', false) === true; $('limit').value = stored('limit', '2'); drawAuto();
+$('auto').checked = stored('auto', true) !== false;  // on unless it was turned off
+$('limit').value = stored('limit', '2'); drawAuto();
 tick(); setInterval(() => { if (!off && !document.hidden) loadJobs(); }, 30000);
 </script>
 </body>

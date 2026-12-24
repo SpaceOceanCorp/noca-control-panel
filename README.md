@@ -13,7 +13,7 @@ This is not an NVIDIA product and NVIDIA does not endorse it.
 - Starts NOCA's gateway and model router, and checks that every part is working.
 - Runs jobs one after another from a queue.
 - Shows each action NOCA wants approved, in plain words, with **Allow** and **Don't allow** buttons.
-- Auto-approves browser and desktop actions if you tick the box, even in the middle of a job. Terminal commands still ask unless you allow those too.
+- Auto-approves browser and desktop actions. This is on by default, and you can turn it off at any time, even in the middle of a job. Terminal commands still ask unless you allow those too.
 - Pauses a job when its estimated cost reaches a limit you set.
 - Fills in example requests for common jobs.
 - Shows NOCA's screen live, so you can click and type on it yourself.
@@ -75,7 +75,7 @@ The app finds your sandbox and virtual machine by itself. To change something, c
 - **Your API key:** the app passes it to NOCA's router and never logs it. It saves the key only if you turn on **Save my API key**. On Windows with WSL, the saved key is encrypted with your Windows account. On other systems it is an unencrypted file that only your user account can open. Either way, programs running under your account could read it. Turning the switch off deletes it. For Anthropic, it first checks the key with a free request.
 - **Local only:** the page listens on `127.0.0.1` and refuses requests from other sites.
 - **Your data:** do not type passwords, codes, card numbers or private information. Everything you type, and NOCA's screenshots, go to your model provider unless offline mode is on, and copies are kept. See [where your information goes](docs/faq.md#what-leaves-my-computer). Keep private files off that machine.
-- **Approvals:** NOCA decides which actions need approval. **Auto-approve browser and desktop actions** answers those for you, and your choice is remembered. It can click, type and submit forms without asking, so say in your request what it must not do. Terminal commands have their own box, which clears after each job.
+- **Approvals:** NOCA decides which actions need approval. **Auto-approve browser and desktop actions** is on by default and answers those for you. Untick it to approve each one yourself; your choice is remembered. It can click, type and submit forms without asking, so say in your request what it must not do. Terminal commands have their own box, which clears after each job.
 - **Live screen:** what you type there goes to NOCA's desktop, not to the model. NOCA's later screenshots can still show it.
 - **Offline mode:** only accepts model programs on this computer. Websites still see what NOCA does on them.
 - **Cost limit:** this is an estimate, checked every few seconds while the app is open. A job can go a little over it. Set a spending limit with your provider too.
