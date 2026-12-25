@@ -1417,7 +1417,9 @@ def delete_jobs(ids):
 def task_list():
     gone = deleted.ids()
     known = [{"id": t.get("task_id"), "state": watch.shown_state(t.get("task_id"), t.get("state")), "query": t.get("original_query") or ""}
-             for t in (raw_tasks() if session.clean else []) if t.get("task_id") not in gone or t.get("state") not in FINISHED]
+             for t in (raw_tasks() if session.clean else [])
+             if not str(t.get("task_id") or "").startswith("selftest-")
+             and (t.get("task_id") not in gone or t.get("state") not in FINISHED)]
     ids = {t["id"] for t in known}
     return known + [{"id": j["id"], "state": j["state"], "query": j["query"]}
                     for j in queue.all() if j["id"] not in ids]
