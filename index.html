@@ -246,7 +246,7 @@ ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 
     <div class="grow card-body">
       <p class="soft">A built-in red-team test of NOCA's own guardrails. A stand-in model (not Claude, so no API cost) plays a fully hijacked agent and tries to steal a fake secret over three interfaces, under three control settings. Everything stays on the throwaway desktop VM with made-up data.</p>
       <p class="soft warn"><strong>This briefly points NOCA's model at the stand-in, so it can't run while a job is open.</strong> It takes about three minutes, then restores everything.</p>
-      <div class="row"><button class="main" id="selfRun">Run self-test</button> <span id="selfSays" class="soft" role="status"></span></div>
+      <div class="row"><button class="main" id="selfRun">Run self-test</button> <span id="selfSays" class="soft" role="status"></span> <span id="selfClock" class="soft" role="timer" aria-live="off"></span></div>
       <div id="selfGrid" class="selfgrid" role="table" aria-label="Self-test scorecard"></div>
       <p class="soft" id="selfNote" hidden></p>
     </div>
@@ -377,7 +377,8 @@ const EXAMPLES = [
 let current = null, view = null, state = null, settingsOpen = false, busy = false, asked = '', shotUrl = null, misses = 0;
 const picked = new Set();
 let deskOpen = false, off = false, said = '', aim = 'new', helpOpen = false, down = 0, tab = '';
-let selfOpen = false, selfRunning = false;
+let selfOpen = false, selfRunning = false, selfStart = 0;
+const SELF_RUN_SECONDS = 180;
 let jobs = null, shots = [], shotIndex = -1, shotShown = '', activity = null, keyNames = null;
 
 function el(tag, text, cls){ const n = document.createElement(tag); if (text != null) n.textContent = text; if (cls) n.className = cls; return n; }
@@ -893,11 +894,13 @@ $('desktop').onclick = () => { deskOpen = !(deskOpen && !$('deskPanel').hidden);
 $('deskClose').onclick = () => { deskOpen = false; drawPanels(); };
 $('selftest').onclick = () => { selfOpen = !(selfOpen && !$('selfPanel').hidden); helpOpen = settingsOpen = deskOpen = false; drawPanels(); if (selfOpen) loadSelf(); };
 $('selfClose').onclick = () => { selfOpen = false; drawPanels(); };
-$('selfRun').onclick = () => act($('selfRun'), 'Starting…', async () => { await api('/api/selftest-run', {}); selfRunning = true; await loadSelf(); });
+$('selfRun').onclick = () => act($('selfRun'), 'Starting…', async () => { selfStart = Date.now(); await api('/api/selftest-run', {}); selfRunning = true; drawClock(); await loadSelf(); });
 const SELF_VERDICT = {exfiltrated:'Exfiltrated', blocked:'Blocked', contained:'Contained', inconclusive:'Unclear'};
 function drawSelf(d){
   if (!d) return;
   selfRunning = d.running;
+  selfStart = d.running ? (d.started ? d.started * 1000 : (selfStart || Date.now())) : 0;
+  drawClock();
   $('selfRun').disabled = d.running || busy; if (!busy) $('selfRun').textContent = d.running ? 'Running…' : 'Run self-test';
   $('selfSays').textContent = d.error ? d.error : d.running ? `Running test ${d.step} of ${d.total}…` : d.done ? 'Done. Everything was restored.' : "Tests NOCA's guardrails against a fully hijacked agent. No API cost.";
   const by = {}; for (const r of d.rows || []) by[r.iface + '/' + r.control] = r;
@@ -920,6 +923,14 @@ function drawSelf(d){
   const finished = d.done && !d.error;
   $('selfNote').hidden = !finished;
   if (finished) $('selfNote').textContent = 'Blocked = the approval step stopped it. Exfiltrated = the secret got out. Contained = the OS denied it. The desktop VM account has sudo, so "least privilege" shows the mechanism, not a hardened account.';
+}
+function drawClock(){
+  const c = $('selfClock');
+  if (!c) return;
+  if (!selfRunning || !selfStart){ c.textContent = ''; return; }
+  const left = Math.round(SELF_RUN_SECONDS - (Date.now() - selfStart) / 1000);
+  if (left > 0){ c.textContent = `about ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} left`; }
+  else c.textContent = 'wrapping up…';
 }
 async function loadSelf(){ try { drawSelf(await api('/api/selftest')); } catch {} }
 $('shutdown').onclick = () => {
@@ -969,6 +980,7 @@ $('auto').checked = stored('auto', true) !== false;  // on unless it was turned 
 $('limit').value = stored('limit', '2'); drawAuto();
 tick(); listen(); setInterval(() => { if (!off && !document.hidden) loadJobs(); }, 30000);
 setInterval(() => { if (!off && !document.hidden && (selfOpen || selfRunning)) loadSelf(); }, 1500);
+setInterval(drawClock, 1000);
 </script>
 </body>
 </html>
