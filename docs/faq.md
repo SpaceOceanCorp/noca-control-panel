@@ -162,7 +162,35 @@ Your provider refused the request. Check that your API credit has not run out. W
 
 ### The NOCA desktop can't be reached
 
-Check that its virtual machine is running, then press **Start**. On Windows, the app may show one line to run in PowerShell as administrator.
+Check that its virtual machine is running, then press **Start**.
+
+If this happens on Windows after a restart, the connection between WSL and the virtual machine may be broken. It affects you if WSL reaches the virtual machine through Windows port rules. To see whether you have any, run this in PowerShell on Windows, not in Ubuntu:
+
+```powershell
+netsh interface portproxy show all
+```
+
+Windows can set those rules up before WSL's network exists, so they are listed but do not work. To repair them, right-click **Start**, open **Terminal (Admin)** or **PowerShell (Admin)**, and run:
+
+```powershell
+Restart-Service iphlpsvc
+```
+
+Then press **Start** in the app again.
+
+**To repair it automatically,** use the scripts in [relay-repair](../relay-repair). They add a Windows task that runs when you sign in and when a virtual network connects. It restarts that one service, and only if a port rule is not working. The task runs with full Windows rights, so read the scripts first. They are new: we have tested them on one computer, but not yet through a real restart.
+
+Copy the `relay-repair` folder to your Windows drive, open PowerShell as administrator in that folder, and run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+To remove it:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Remove
+```
 
 ### The sandbox will not start on Windows
 
