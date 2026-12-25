@@ -329,30 +329,51 @@ class MessageTests(Base):
 
 
 class QuickApproveTests(Base):
-    SOURCE = "import os\n\n\ndef read_only_call(tool, args):\n    return False\n\n\n" + quick_approve.START + '    """Doc."""\n' + quick_approve.END
+    SOURCE = ("from copy import deepcopy\n\n\ndef read_only_call(tool, args):\n    return False\n\n\n" + quick_approve.START
+              + '    """Doc."""\n' + quick_approve.OLD_END + "\n\nclass Hooks:\n    def ask(self, call, args):\n        if True:\n"
+              + quick_approve.RULE + "            return required\n")
+
+    def asks(self, text, folder, tool, *line, reset=False):
+        """Run the changed source the way NOCA does, and say if it would ask about this tool."""
+        space = {}
+        exec(text.replace(quick_approve.MARKS, folder), space)
+        (Path(folder) / "job-1").touch()
+        hooks, needs = space["Hooks"](), space["needs_approval"]
+        hooks.approval_required = needs if reset else lambda tool, args: needs(tool, args)
+        real = os.stat
+        with mock.patch.object(quick_approve.os, "stat", lambda path: mock.Mock(st_uid=0, st_mtime=real(path).st_mtime)), \
+                mock.patch.object(sys, "argv", ["x", *line]):
+            return hooks.ask(mock.Mock(tool_name=tool), {})
 
     def test_patch_covers_only_browser_and_desktop_for_a_marked_job(self):
         text = quick_approve.patched(self.SOURCE)
         self.assertEqual(quick_approve.patched(text), text)
         with tempfile.TemporaryDirectory() as folder:
-            space = {}
-            exec(text.replace(quick_approve.MARKS, folder), space)
-            (Path(folder) / "job-1").touch()
-            ask = space["needs_approval"]
-            real = quick_approve.os.stat
-            as_root = lambda path: mock.Mock(st_uid=0, st_mtime=real(path).st_mtime)  # noqa: E731
-            with mock.patch.object(quick_approve.os, "stat", as_root):
-                for line, waits in ((["--task-id=job-1"], False), (["--task-id", "job-1"], False),
-                                    (["--task-id=job-2"], True), (["--task-id=../job-1"], True), ([], True)):
-                    with mock.patch.object(sys, "argv", ["x", *line]):
-                        self.assertEqual(ask("computer_action", {}), waits)
-                        self.assertEqual(ask("browser", {}), waits)
-                        self.assertTrue(ask("terminal", {}))
-                        self.assertTrue(ask("transfer_artifact", {}))
+            for line, waits in ((["--task-id=job-1"], False), (["--task-id", "job-1"], False),
+                                (["--task-id=job-2"], True), (["--task-id=../job-1"], True), ([], True)):
+                self.assertEqual(self.asks(text, folder, "computer_action", *line), waits)
+                self.assertEqual(self.asks(text, folder, "browser", *line), waits)
+                self.assertTrue(self.asks(text, folder, "terminal", *line))
+                self.assertTrue(self.asks(text, folder, "transfer_artifact", *line))
+
+    def test_noca_asks_again_after_it_cancels_approvals(self):
+        text = quick_approve.patched(self.SOURCE)
+        with tempfile.TemporaryDirectory() as folder:
+            for tool in ("browser", "computer_action", "terminal"):
+                self.assertTrue(self.asks(text, folder, tool, "--task-id=job-1", reset=True))
+
+    def test_the_first_version_of_the_change_is_replaced(self):
+        old = self.SOURCE.replace(quick_approve.START, quick_approve.HELPER + quick_approve.START) \
+            .replace(quick_approve.OLD_END, quick_approve.OLD_CHECK)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "executor.py"
+            path.write_text(old, encoding="utf-8")
+            self.assertTrue(quick_approve.install(str(path)))
+            self.assertEqual(path.read_text(encoding="utf-8"), quick_approve.patched(self.SOURCE))
 
     def test_unknown_noca_version_is_left_alone(self):
         self.assertIsNone(quick_approve.patched("def needs_approval(tool):\n    return True\n"))
-        self.assertIsNone(quick_approve.patched(self.SOURCE + quick_approve.END))
+        self.assertIsNone(quick_approve.patched(self.SOURCE + quick_approve.RULE))
 
     def test_marked_before_the_job_starts_and_cleared_when_unticked(self):
         with mock.patch.object(server, "health", lambda: {"ready": True}):
@@ -363,6 +384,26 @@ class QuickApproveTests(Base):
         self.assertEqual(self.marks, [(job, True)])
         server.post_control({"id": job, "action": "auto", "on": False})
         self.assertEqual(self.marks[-1], (job, False))
+
+    def test_auto_approve_ends_when_noca_cancels_approvals(self):
+        ask = {"id": "r1", "kind": "input", "status": "pending", "payload": {"approvals": [
+            {"tool": "browser", "profile": "browser_use", "args": {"command": "state"}}]}}
+        self.noca.tasks["a"] = {"task_id": "a", "state": "running"}
+        server.watch.set("a", auto=True, limit=5.0)
+        server.watch.step()
+        self.assertEqual(self.marks, [("a", True)])
+        self.noca.tasks["a"] = {"task_id": "a", "state": "awaiting_feedback", "requests": [ask],
+                                "checkpoint": {"require_reapproval": True}}
+        server.watch.step()
+        server.watch.step()
+        self.assertEqual(self.marks, [("a", True), ("a", False)])
+        self.assertNotIn("respond", [c[1] for c in self.noca.calls])
+        view = server.task_view("a")
+        self.assertEqual((view["auto"], view["reset"], view["questions"][0]["auto"]), ("off", True, False))
+        self.assertEqual(server.task_list()[0]["state"], "awaiting_feedback")
+        with self.assertRaises(server.AppError):
+            server.post_control({"id": "a", "action": "auto", "on": True})
+        self.assertFalse(server.watch.get("a")["auto"])
 
     def test_ordinary_job_is_never_marked(self):
         with mock.patch.object(server, "health", lambda: {"ready": True}):

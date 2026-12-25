@@ -13,7 +13,7 @@ A local web page for running [NVIDIA NOCA](https://github.com/NVIDIA/NOCA), the 
 - Starts NOCA's gateway and model router, and checks that every part is working.
 - Runs jobs one after another from a queue.
 - Shows each action NOCA wants approved, in plain words, with **Allow** and **Don't allow** buttons.
-- Auto-approves browser and desktop actions. This is on by default, and you can turn it off at any time, even in the middle of a job. Terminal commands still ask unless you allow those too.
+- Auto-approves browser and desktop actions. This is on by default, and you can turn it off at any time, even in the middle of a job. NOCA's terminal tool still asks unless you allow that too, but a desktop click can open a terminal window, so this is not a barrier. See [Safety](#safety).
 - Pauses a job when its estimated cost reaches a limit you set.
 - Fills in example requests for common jobs.
 - Shows NOCA's screen live, so you can click and type on it yourself.
@@ -104,7 +104,9 @@ The app finds your sandbox and virtual machine by itself. To change something, c
 - **Your API key:** the app passes it to NOCA's router and never logs it. It saves the key only if you turn on **Save my API key**. On Windows with WSL, the saved key is encrypted with your Windows account. On other systems it is an unencrypted file that only your user account can open. Either way, programs running under your account could read it. Turning the switch off deletes it. For Anthropic, it first checks the key with a free request.
 - **Local only:** the page listens on `127.0.0.1` and refuses requests from other sites.
 - **Your data:** do not type passwords, codes, card numbers or private information. Everything you type, and NOCA's screenshots, go to your model provider unless offline mode is on, and copies are kept. See [where your information goes](docs/faq.md#what-leaves-my-computer). Keep private files off that machine.
-- **Approvals:** NOCA decides which actions need approval. **Auto-approve browser and desktop actions** is on by default and answers those for you. Untick it to approve each one yourself; your choice is remembered. It can click, type and submit forms without asking, so say in your request what it must not do. Terminal commands have their own box, which clears after each job.
+- **Approvals:** NOCA decides which actions need approval. **Auto-approve browser and desktop actions** is on by default and answers those for you. Untick it to approve each one yourself; your choice is remembered. It can click, type and submit forms without asking, so say in your request what it must not do. NOCA's terminal tool has its own box, which clears after each job.
+- **Auto-approve can reach the terminal:** with it on, NOCA could open a terminal window on its desktop and type commands there without asking, for example if a web page misleads it. The separate terminal box does not prevent this. Untick auto-approve for websites you don't trust, and give NOCA a machine and an account that hold nothing you need to protect.
+- **When auto-approve stops by itself:** if NOCA can't tell whether an action worked, it asks you what happened. After that it asks about every action for the rest of that job, and auto-approve can't be turned back on for it.
 - **Live screen:** what you type there goes to NOCA's desktop, not to the model. NOCA's later screenshots can still show it.
 - **Offline mode:** only accepts model programs on this computer. Websites still see what NOCA does on them.
 - **Cost limit:** this is an estimate, checked every few seconds while the app is open. A job can go a little over it. Set a spending limit with your provider too.
@@ -114,7 +116,7 @@ The app finds your sandbox and virtual machine by itself. To change something, c
 
 For Claude models, the app adds `max_output_tokens` to the sandbox's `/app/config/config.toml`. NOCA v0.0.2 leaves that value out and Anthropic rejects the request without it ([NVIDIA/NOCA#125](https://github.com/NVIDIA/NOCA/issues/125)). It does not change limits that are already set, or other providers.
 
-With **Auto-approve browser and desktop actions** on, the app edits `executor.py` inside the sandbox, so NOCA skips the question for that job. Without this, each approval restarts NOCA's worker, and a click can expire before it runs. The permission is renewed while the app is open and runs out after three minutes. Terminal commands and file transfers still ask.
+With **Auto-approve browser and desktop actions** on, the app edits `executor.py` inside the sandbox, so NOCA skips the question for that job. NOCA's own reset still applies: once it can't tell whether an action worked, it asks about every action again. Without this change, each approval restarts NOCA's worker, and a click can expire before it runs. The permission is renewed while the app is open and runs out after three minutes. NOCA's terminal and file transfer tools still ask.
 
 In offline mode, the app adds a `panel-local` provider to NOCA's router, points `noca/planning` and `noca/general` at it, and adds settings for smaller models to `config.toml`. Going back to the online model restores the routes and removes those settings. With Ollama, it also makes a copy of the model's settings named `noca-...`, which shares the original's files.
 

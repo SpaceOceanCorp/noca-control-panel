@@ -66,10 +66,10 @@ Press **Shut down** at the top to stop everything. It also closes NOCA's browser
 | Setting | Good for |
 |---|---|
 | Nothing ticked | Anything new, or a site where a wrong click would matter |
-| **Auto-approve browser and desktop actions** (the default) | Reading and checking websites you trust. It still asks before terminal commands |
-| **Auto-approve terminal commands too** | Only jobs you would be happy to leave alone. It does everything without asking |
+| **Auto-approve browser and desktop actions** (the default) | Reading and checking websites you trust. NOCA's terminal tool still asks, but a desktop click could open a terminal window |
+| **Auto-approve terminal commands too** | Only jobs you would be happy to leave alone. It does almost everything without asking |
 
-A website check can ask dozens of times without auto-approve. With it on, NOCA can also click and type without asking, so say what it must not do.
+A website check can ask dozens of times without auto-approve. With it on, NOCA can also click and type without asking, so say what it must not do. If NOCA can't tell whether an action worked, it asks about every action for the rest of that job.
 
 ## How long it takes and what it costs
 

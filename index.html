@@ -663,9 +663,9 @@ function drawJob(){
   $('after').hidden = !done; $('copy').hidden = !view.answer;
   drawBox();
   $('jobNote').textContent = view.note; $('jobNote').hidden = !view.note;
-  $('jobAutoRow').hidden = done || view.auto === 'all' || s === 'queued'; $('jobAuto').disabled = busy;
+  $('jobAutoRow').hidden = done || view.auto === 'all' || view.reset || s === 'queued'; $('jobAuto').disabled = busy;
   if (!busy) $('jobAuto').checked = view.auto === 'some';
-  $('jobMode').textContent = done ? '' : [view.auto === 'all' ? 'Every action is auto-approved, including terminal commands. Press Stop job to end it.' : s === 'queued' && view.auto === 'some' ? 'Browser and desktop actions will be auto-approved.' : '',
+  $('jobMode').textContent = done ? '' : [view.auto === 'all' ? 'Every action is auto-approved, including terminal commands. Press Stop job to end it.' : s === 'queued' && view.auto === 'some' ? 'Browser and desktop actions will be auto-approved.' : view.reset ? 'NOCA could not tell if an action worked, so auto-approve is off for the rest of this job.' : '',
     view.limit ? `Pauses at about $${view.limit.toFixed(2)}, while this app is open.` : ''].filter(Boolean).join(' ');
   $('steps').replaceChildren(...view.steps.map(x => { const li = el('li'); li.append(el('div', x.text), el('div', [handled && x.status === 'awaiting_input' ? 'Working' : STEP[x.status] || x.status, x.where, x.note].filter(Boolean).join(' · '), 'soft')); return li; }));
   $('checksBox').hidden = !view.checks.length || s !== 'completed';

@@ -822,7 +822,7 @@ def blank_view(job):
     watched = watch.get(job["id"])
     return {"id": job["id"], "query": job["query"], "state": job["state"], "calls": 0, "steps": [],
             "questions": [], "answer": job.get("error", ""), "checks": [], "limit": watched["limit"],
-            "note": watched["note"], "auto": "all" if job["unattended"] else "some" if watched["auto"] else "off"}
+            "note": watched["note"], "auto": "all" if job["unattended"] else "some" if watched["auto"] else "off", "reset": False}
 
 
 class Watch:
@@ -916,11 +916,14 @@ class Watch:
                 if state == "running":
                     noca("task", "pause", sandbox(), f"--task-id={task_id}", timeout=120)
                 return
+        now = task_view(task_id) if state == "awaiting_feedback" and job["auto"] else None
+        if now and now["reset"]:
+            self.set(task_id, auto=False)
         self.quicken(task_id)
         if state != "awaiting_feedback":
             self.set_asks(task_id, False)
-        elif job["auto"]:
-            questions = task_view(task_id)["questions"]
+        elif now and not now["reset"]:
+            questions = now["questions"]
             self.set_asks(task_id, any(not q["auto"] for q in questions))
             for question in questions:
                 if question["auto"] and self.get(task_id)["auto"]:
@@ -1127,6 +1130,9 @@ def shape_task(task_id, raw):
         })
     questions, watched = [], watch.get(task_id)
     everything = (raw.get("checkpoint") or {}).get("approve_tools") is True
+    # NOCA could not tell what an action did, so it cancelled every approval given in advance for this job.
+    reset = (raw.get("checkpoint") or {}).get("require_reapproval") is True
+    auto = watched["auto"] and not reset
     for item in raw.get("requests") or []:
         if item.get("kind") != "input" or item.get("status") != "pending":
             continue
@@ -1135,14 +1141,14 @@ def shape_task(task_id, raw):
         questions.append({
             "id": item.get("id"), "question": payload.get("question") or "NOCA needs your input.",
             "recovery": str(item.get("id")).startswith("recovery-"),
-            "auto": watched["auto"] and bool(approvals) and all(can_auto_approve(a) for a in approvals),
+            "auto": auto and bool(approvals) and all(can_auto_approve(a) for a in approvals),
             "approvals": [{"tool": a.get("tool"), "where": PROFILES.get(a.get("profile"), ""),
                            "args": a.get("args"), "plain": plain_action(a)} for a in approvals],
         })
     return {
         "id": task_id, "query": raw.get("original_query") or "", "state": raw.get("state"),
         "calls": raw.get("used_requests") or 0, "steps": steps, "questions": questions,
-        "auto": "all" if everything else "some" if watched["auto"] else "off",
+        "auto": "all" if everything else "some" if auto else "off", "reset": reset,
         "limit": watched["limit"], "note": watched["note"], "unsent": len(watched["say"]),
         "answer": readable(final.get("conclusion") or ""),
         "checks": [{"text": r.get("requirement"), "status": r.get("status"),
@@ -1386,6 +1392,8 @@ def post_control(body):
         noca("task", "start", sandbox(), name, timeout=120)
         watch.set(task_id, note="")
     elif action == "auto":
+        if body.get("on") is True and task_view(task_id)["reset"]:
+            raise AppError("NOCA could not tell if an action worked, so it asks about every action for the rest of this job.")
         watch.set(task_id, auto=body.get("on") is True, note="")
         watch.quicken(task_id)
     elif action == "correct":

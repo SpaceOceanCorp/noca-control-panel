@@ -4,10 +4,14 @@ NOCA 0.0.2 stops and restarts its worker for every approval. A desktop click is
 tied to a screenshot that expires after 30 seconds, so on a busy computer an
 approved click is often too late, is thrown away, and is asked for again.
 
-This teaches NOCA's own approval check to skip the question for browser and
-desktop tools, for one job, while the panel keeps saying so. Terminal commands
-and file transfers are never covered. The marks are owned by root, so the agent
-cannot create them, and they lapse by themselves when the panel closes.
+This teaches NOCA's approval step to skip the question for browser and desktop
+tools, for one job, while the panel keeps saying so. The terminal tool and file
+transfers are never covered. The marks are owned by root, so the agent cannot
+create them, and they lapse by themselves when the panel closes.
+
+When NOCA cannot tell what an action did, it cancels every approval given in
+advance: from then on it uses needs_approval itself as the rule. The skip stands
+aside then, so NOCA asks about every action again, as it does without the panel.
 """
 import os
 import re
@@ -17,10 +21,16 @@ import time
 MARKS = "/usr/local/lib/noca-panel-auto"
 LASTS = 180  # seconds a mark stays valid; the panel renews it while it is open
 START = "def needs_approval(tool: str, args: dict) -> bool:\n"
-END = '    return tool == "browser" or not read_only_call(tool, args)\n'
-CHECK = f'''    if _panel_auto_approved(tool):  # added by NOCA Control Panel
+RULE = "            required = self.approval_required(call.tool_name, deepcopy(args))\n"
+SKIP = RULE + '''            if required is True and self.approval_required is not needs_approval \\
+                    and _panel_auto_approved(call.tool_name):  # added by NOCA Control Panel
+                required = False
+'''
+# The first version of this app changed needs_approval itself, so its skip also outlived NOCA's reset.
+OLD_END = '    return tool == "browser" or not read_only_call(tool, args)\n'
+OLD_CHECK = f'''    if _panel_auto_approved(tool):  # added by NOCA Control Panel
         return False
-{END}'''
+{OLD_END}'''
 HELPER = f'''def _panel_auto_approved(tool: str) -> bool:
     """Added by NOCA Control Panel: the person chose auto-approve for this job."""
     import os, re, sys, time
@@ -43,11 +53,10 @@ HELPER = f'''def _panel_auto_approved(tool: str) -> bool:
 
 def patched(text):
     """The new source, or None when this is not the version of NOCA we know."""
-    if HELPER in text and CHECK in text:
-        return text
-    if "_panel_auto_approved" in text or text.count(START) != 1 or text.count(END) != 1:
+    text = text.replace(HELPER, "").replace(OLD_CHECK, OLD_END).replace(SKIP, RULE)
+    if "_panel_auto_approved" in text or text.count(START) != 1 or text.count(RULE) != 1:
         return None
-    text = text.replace(START, HELPER + START).replace(END, CHECK)
+    text = text.replace(START, HELPER + START).replace(RULE, SKIP)
     compile(text, "executor.py", "exec")
     return text
 
@@ -55,11 +64,11 @@ def patched(text):
 def install(path):
     with open(path, encoding="utf-8") as handle:
         old = handle.read()
-    if "_panel_auto_approved" in old:
-        return True
     new = patched(old)
     if new is None:
         return False
+    if new == old:
+        return True
     info = os.stat(path)
     with open(path + ".panel", "w", encoding="utf-8") as handle:
         handle.write(new)

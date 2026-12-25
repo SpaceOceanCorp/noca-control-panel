@@ -101,10 +101,14 @@ NOCA decides which actions need approval, and the app shows them with **Allow** 
 
 ### What does auto-approve do?
 
-- **Auto-approve browser and desktop actions:** the app says yes to those for you. This is on by default. Untick it if you want to approve each action yourself, and the app will remember. NOCA still asks before terminal commands. You can switch this on or off in the middle of a job.
-- **Auto-approve terminal commands too:** NOCA does everything without asking. You choose this before the job starts, and it can't be switched off afterwards except with **Stop job**.
+- **Auto-approve browser and desktop actions:** the app says yes to those for you. This is on by default. Untick it if you want to approve each action yourself, and the app will remember. NOCA's terminal tool still asks. You can switch this on or off in the middle of a job.
+- **Auto-approve terminal commands too:** NOCA does almost everything without asking. You choose this before the job starts, and it can't be switched off afterwards except with **Stop job**.
 
-Auto-approve includes clicking and typing, so NOCA could submit a form. Say in your request what it must not do. A desktop action could also open a terminal window, so use auto-approve only for jobs and websites you trust. NOCA's ordinary questions still wait for you.
+Auto-approve includes clicking and typing, so NOCA could submit a form. Say in your request what it must not do. A desktop action could also open a terminal window and type commands there, even with the terminal box unticked, so use auto-approve only for jobs and websites you trust. NOCA's ordinary questions still wait for you.
+
+### Why did auto-approve turn itself off?
+
+NOCA could not tell whether an action worked, for example because the connection dropped in the middle of a click. It asks you what happened, then asks about every action for the rest of that job, so nothing is done twice by mistake. You can't turn auto-approve back on for that job. To use it again, stop the job and start a new one.
 
 ### Can other people on my network open the page?
 
