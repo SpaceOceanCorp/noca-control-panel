@@ -164,7 +164,11 @@ This sends lookups to Cloudflare and Google. To undo it, delete `dns.conf` and r
 
 ### The page is missing buttons or the key box
 
-An older copy of the app is still running. Close the app's window and its terminal window, then open it again.
+An older copy of the app is still running. Close the app's window, wait about 30 seconds for it to stop, then open it again. If you started it in a terminal window, close that too.
+
+### Nothing opens when I click the shortcut
+
+The shortcut runs without a terminal window, so you don't see its messages. Look in `~/.local/state/noca-control-panel/messages.txt` in Ubuntu, or run `python3 server.py` in a terminal to see them as they happen.
 
 ### The live screen is half black
 

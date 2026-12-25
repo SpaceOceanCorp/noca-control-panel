@@ -90,8 +90,8 @@ HOSTS = {f"localhost:{PORT}", f"127.0.0.1:{PORT}"}
 ORIGINS = {f"http://{h}" for h in HOSTS}
 STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") \
     / "noca-control-panel"
-DELETED_FILE, OFFLINE_FILE, SAVER_FILE, AUTO_FILE = (
-    STATE / name for name in ("deleted.json", "offline.json", "saver.json", "auto-start-off"))
+DELETED_FILE, OFFLINE_FILE, SAVER_FILE, AUTO_FILE, MESSAGES_FILE = (
+    STATE / name for name in ("deleted.json", "offline.json", "saver.json", "auto-start-off", "messages.txt"))
 key_store = KeyStore(STATE / "key.json")
 LOCAL_PORT = int(CONFIG.get("local_port", 8792))
 SAVER_PORT = int(CONFIG.get("saver_port", 8793))  # 0 turns the savings off
@@ -2119,6 +2119,15 @@ def make_room():
     return False
 
 
+def keep_messages(path=MESSAGES_FILE):
+    """For when the app runs without a terminal window: write what it says to a file, a new one each time."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        sys.stdout = sys.stderr = open(path, "w", buffering=1, encoding="utf-8")
+    except OSError:
+        pass  # the app works without them
+
+
 def main():
     show = "--no-window" not in sys.argv
     try:
@@ -2130,6 +2139,8 @@ def main():
         if show:
             open_page()
         return
+    if "--no-terminal" in sys.argv:  # not earlier, or a second copy would wipe the messages of the first
+        keep_messages()
     # The app closes itself with SIGINT, which a program started in the background is told to ignore. The other two
     # come when the window it runs in is closed.
     for name in ("SIGINT", "SIGTERM", "SIGHUP"):
@@ -2142,7 +2153,7 @@ def main():
     for work in (queue.run, watch.run, get_ready):
         threading.Thread(target=work, daemon=True).start()
     print(f"Space Ocean Control Panel for NOCA is running at http://localhost:{PORT}/\n"
-          "This window closes by itself after you close the page. To stop NOCA as well, press Shut down on the page.", flush=True)
+          "The app stops by itself after you close the page. To stop NOCA as well, press Shut down on the page.", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

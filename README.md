@@ -85,11 +85,13 @@ python3 server.py
 
 The page opens at `http://localhost:8791`. Paste your API key and press **Start**. Press **Shut down** on the page to quit.
 
-On Windows, make a shortcut to this, using your own distribution name and path:
+On Windows, make a shortcut to this, using your own distribution name and path. It opens only the app's page, without a terminal window:
 
 ```text
-wsl.exe -d Ubuntu --exec python3 /path/to/noca-control-panel/server.py
+"C:\Program Files\WSL\wslg.exe" -d Ubuntu -- python3 "/path/to/noca-control-panel/server.py" --no-terminal
 ```
+
+With `--no-terminal`, the app writes its messages to `~/.local/state/noca-control-panel/messages.txt` instead.
 
 ## Settings
 

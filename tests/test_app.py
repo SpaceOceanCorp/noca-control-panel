@@ -958,5 +958,23 @@ class HttpTests(Base):
         self.assertIn("job name", json.loads(data)["error"])
 
 
+class NoTerminalTests(unittest.TestCase):
+    def test_messages_go_to_a_new_file_each_time(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "deeper" / "messages.txt"
+            for said in ("first run", "second run"):
+                with mock.patch.object(sys, "stdout"), mock.patch.object(sys, "stderr"):
+                    server.keep_messages(path)
+                    print(said)
+                    self.assertIs(sys.stdout, sys.stderr)
+                    sys.stdout.close()
+                self.assertEqual(path.read_text(encoding="utf-8"), said + "\n")
+
+    def test_the_app_still_runs_when_the_file_cannot_be_made(self):
+        with tempfile.NamedTemporaryFile() as taken, mock.patch.object(sys, "stdout") as out:
+            server.keep_messages(Path(taken.name) / "messages.txt")
+            self.assertIs(sys.stdout, out)
+
+
 if __name__ == "__main__":
     unittest.main()

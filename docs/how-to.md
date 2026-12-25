@@ -12,7 +12,7 @@ New here? Set up NOCA first with the steps in the [README](../README.md). For qu
 
 With a saved key you can skip steps 2 and 3, because NOCA gets ready as soon as the page opens. To stop that, turn off **Get NOCA ready when this app opens** in **Settings**.
 
-Keep the terminal window open while you use the app. It closes by itself after you close the page. Opening `index.html` by itself does not work, because the page needs `server.py` running behind it.
+If you started the app in a terminal window, keep that window open while you use it. The app stops by itself after you close the page. Opening `index.html` by itself does not work, because the page needs `server.py` running behind it.
 
 ## Run your first job
 
