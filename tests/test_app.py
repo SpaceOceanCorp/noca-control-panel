@@ -22,6 +22,7 @@ import local_models  # noqa: E402
 import local_settings  # noqa: E402
 import quick_approve  # noqa: E402
 import reply_limit  # noqa: E402
+import reader  # noqa: E402
 import server  # noqa: E402
 
 SETUP = {"sandbox": "box", "sandbox_ready": True, "vm": "desk", "host": "127.0.0.1", "relay": False,
@@ -57,6 +58,16 @@ class FakeNoca:
         raise AssertionError(args)
 
 
+class NoQuickWay:
+    """Makes the panel ask NOCA itself, which the stand-in above answers."""
+
+    def ask(self, *_args, **_more):
+        raise reader.NoReader
+
+    def stop(self):
+        pass
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.noca, self.marks, self.filled = FakeNoca(), [], []
@@ -68,7 +79,8 @@ class Base(unittest.TestCase):
                             "fill_desktop": lambda: self.filled.append(1),
                             "key_store": key_store.KeyStore(Path(self.folder.name) / "key.json"), "progress": server.Progress(),
                             "session": server.Session(), "deleted": server.Deleted(Path(self.folder.name) / "deleted.json"),
-                            "offline": server.Offline(Path(self.folder.name) / "offline.json")}.items():
+                            "offline": server.Offline(Path(self.folder.name) / "offline.json"), "reader": NoQuickWay(),
+                            "saving": server.Saving(Path(self.folder.name) / "saver.json", 0), "quick_checks": lambda: None}.items():
             patch = mock.patch.object(server, name, value)
             patch.start()
             self.addCleanup(patch.stop)
@@ -447,7 +459,7 @@ class ShutdownTests(Base):
     def test_stops_jobs_browser_and_key(self):
         self.noca.tasks = {"a": {"task_id": "a", "state": "running"}, "b": {"task_id": "b", "state": "completed"}}
         waiting = server.queue.add("later", False)
-        with mock.patch.object(server.setup, "get", lambda fresh=False: SETUP), \
+        with mock.patch.object(server.setup, "get", lambda *a, **k: SETUP), \
                 mock.patch.object(server, "port_open", lambda *a: True):
             self.assertEqual(server.shut_down(), [])
         self.assertEqual(server.queue.find(waiting)["state"], "stopped")
@@ -459,7 +471,7 @@ class ShutdownTests(Base):
     def test_says_what_it_could_not_stop(self):
         def broken(*args, **more):
             raise server.AppError("no")
-        with mock.patch.object(server.setup, "get", lambda fresh=False: SETUP), \
+        with mock.patch.object(server.setup, "get", lambda *a, **k: SETUP), \
                 mock.patch.object(server, "noca", broken), mock.patch.object(server, "port_open", lambda *a: False):
             self.assertEqual(server.shut_down(), ["the desktop"])
 
@@ -471,7 +483,7 @@ class DesktopHintTests(Base):
     def test_connection_advice_only_after_start_could_not_help(self):
         info = {**SETUP, "relay": True, "sandbox_ready": True}
         with mock.patch.object(server, "desktop_open", lambda i: False), mock.patch.object(server, "port_open", lambda *a: False), \
-                mock.patch.object(server.setup, "get", lambda fresh=False: info), mock.patch.object(server.gateway, "get", lambda fresh=False: True), \
+                mock.patch.object(server.setup, "get", lambda *a, **k: info), mock.patch.object(server.gateway, "get", lambda *a, **k: {"status": "connected"}), \
                 mock.patch.object(server.time, "sleep", lambda s: None):
             self.assertFalse(server.health()["relay"])
             server.wake_desktop(info)
@@ -558,7 +570,7 @@ class OfflineTests(Base):
     def setUp(self):
         super().setUp()
         self.routes = [{"alias": a, "provider": "anthropic", "model": "claude-opus-5-5"} for a in server.ALIASES]
-        self.providers = [{"name": "anthropic", "key_label": "SOME_KEY"}]
+        self.providers = [{"name": "anthropic", "type": "anthropic", "key_label": "SOME_KEY"}]
 
         def ask(*args, timeout=45):
             return {"route": {"routes": self.routes}, "provider": {"providers": self.providers}}.get(args[1]) \
@@ -830,7 +842,7 @@ class KeyTests(Base):
                 self.up = True
             return self.noca.run(*args)
         for owner, name, value in ((server, "noca", noca), (server, "port_open", lambda *a: self.up), (server, "desktop_open", lambda i: True),
-                                   (server.setup, "get", lambda fresh=False: SETUP), (server.gateway, "get", lambda fresh=False: True),
+                                   (server.setup, "get", lambda *a, **k: SETUP), (server.gateway, "get", lambda *a, **k: {"status": "connected"}),
                                    (server, "check_key", lambda provider, key: self.checked.append(key)),
                                    (key_store, "windows", lambda script, text: text[::-1])):
             patch = mock.patch.object(owner, name, value)
@@ -881,7 +893,7 @@ class KeyTests(Base):
 class StartTests(Base):
     def test_missing_key_is_explained(self):
         with mock.patch.object(server, "port_open", return_value=False), \
-                mock.patch.object(server.setup, "get", lambda fresh=False: SETUP):
+                mock.patch.object(server.setup, "get", lambda *a, **k: SETUP):
             with self.assertRaisesRegex(server.AppError, "ANTHROPIC_API_KEY"):
                 server.start_all({})
 

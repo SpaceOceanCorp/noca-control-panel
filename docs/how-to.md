@@ -8,7 +8,9 @@ New here? Set up NOCA first with the steps in the [README](../README.md). For qu
 
 1. Run `python3 server.py`, or open the shortcut you made. The page opens at `http://localhost:8791`.
 2. Paste your API key and press **Start**. To skip this next time, turn on **Save my API key** first.
-3. Watch the steps on the right, and wait for the green **Ready** at the top. It can take a minute or two.
+3. Watch the steps on the right, and wait for the green **Ready** at the top. This takes a few seconds when NOCA's desktop is already on, and up to a minute when it has to start.
+
+With a saved key you can skip steps 2 and 3, because NOCA gets ready as soon as the page opens. To stop that, turn off **Get NOCA ready when this app opens** in **Settings**.
 
 Keep the terminal window open while you use the app. It closes by itself after you close the page. Opening `index.html` by itself does not work, because the page needs `server.py` running behind it.
 
@@ -59,7 +61,7 @@ NOCA needs a model that can use tools. Models that can't are marked "not usable"
 
 **Close the page** when you are done for now. The app stops unfinished jobs, clears the job list and quits by itself. Your key stays connected, so the next start is quick. Use **Save report** first for any answer you want to keep.
 
-Press **Shut down** at the top to stop everything. It also closes NOCA's browser properly and disconnects the key. A saved key stays saved. The next start takes about a minute.
+Press **Shut down** at the top to stop everything. It also closes NOCA's browser properly and disconnects the key. A saved key stays saved. The next start takes up to a minute.
 
 ## Choose how much it asks
 
@@ -73,7 +75,7 @@ A website check can ask dozens of times without auto-approve. With it on, NOCA c
 
 ## How long it takes and what it costs
 
-Times and costs from our own jobs, using Claude Opus 5.5 at December 2026 list prices ($4 per million tokens in, $20 out):
+Times and costs from our own jobs, using Claude Opus 5.5 at December 2026 list prices ($4 per million tokens in, $20 out). The first four ran **before** the app asked Claude to remember what it had read. The last one ran with it:
 
 | Job | Time | Estimated cost |
 |---|---|---|
@@ -81,6 +83,7 @@ Times and costs from our own jobs, using Claude Opus 5.5 at December 2026 list p
 | One screenshot, described | About 25 seconds | $0.17 |
 | Two screenshots, with a correction and a pause | About 90 seconds | $0.51 |
 | Website check with setup problems, stopped partway | About 16 minutes, much of it waiting for answers | $1.38 |
+| News from three web pages and one search, with savings | About 2.5 minutes | $0.57 |
 
 What to expect:
 
@@ -89,7 +92,24 @@ What to expect:
 - NOCA works in small steps: look, decide, act, look again. It is usually slower than doing one simple thing yourself. It helps most when a job is long or dull and you can leave it.
 - Every approval waits for you, which is often the slowest part.
 - Checking every page of a website can take many minutes. We have not finished a full one yet, so start with "Check the first three pages only."
-- Longer jobs cost more per step, because NOCA sends the job's history to the model again each time.
+- Longer jobs cost more per step, because NOCA sends the job's history to the model again each time. With Claude, the app cuts the price of that repeated part by at least 90 percent.
+
+### What a longer job costs with each model
+
+The Claude Opus 5.5 figures are from the news job above, which made 14 model requests. The others are estimates from its token counts:
+
+| Model | Without savings | With savings |
+|---|---|---|
+| Claude Fable 5.2 | $2.53 | $1.10 |
+| Claude Opus 5.5 (the default) or 5.6 | $1.26 | $0.57 |
+| Claude Sonnet 5.6 | $0.63 | $0.28 |
+| Claude Haiku 5.5 | $0.03 | $0.02 |
+
+We have only tested Claude Opus 5.5. A cheaper model may need more steps or make more mistakes, so try it on a small job first. You can change it under **Online model** in **Settings**.
+
+Planning and NOCA's final check are not repeated, so they cost the same as before. In that job, the final check was $0.25 of the $0.57.
+
+Claude forgets what it read after about five minutes. If a job waits longer than that for your answer, its next step costs more.
 
 ### Compared with other options
 
@@ -100,9 +120,8 @@ What to expect:
 | [Claude Max or Ultra](https://claude.com/pricing) | $100 or $200 a month, including the same amount in API credits | Heavy use. The credits could also pay for NOCA |
 | [ChatGPT Plus](https://openai.com/chatgpt/pricing/) | $20 a month, with usage limits | Everyday questions and writing |
 
-- **When NOCA saves money:** if you run fewer than about 40 to 120 small jobs a month ($0.17 to $0.51 each), it costs less than a $20 plan. The plans also do much more than run jobs, so they are not a like-for-like swap.
+- **When NOCA saves money:** if you run fewer than about 40 to 120 jobs a month ($0.17 to $0.51 each), it costs less than a $20 plan. The plans also do much more than run jobs, so they are not a like-for-like swap.
 - **When it does not:** if you already pay for a plan, NOCA's cost is on top of it.
-- **A cheaper model:** Claude Sonnet 5.6 costs half as much per token ($2 in, $10 out), so the same job could cost about half. Choose it under **Online model** in **Settings**. We have not tested it with NOCA, and it may need more steps.
 
 Prices change, so check them before you decide.
 
@@ -187,5 +206,6 @@ Websites can contain text written to trick an AI. Read each approval before you 
 
 - Set **Pause the job at about $**. Resume the job if you want it to carry on; the limit does not apply again.
 - Ask for one thing at a time.
+- Answer NOCA's questions within about five minutes, while Claude still remembers the job.
 - Say when to stop, for example "Check the first five pages only."
 - Look at the estimated cost after a small job before you run a bigger one.

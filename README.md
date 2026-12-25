@@ -25,12 +25,18 @@ A local web page for running [NVIDIA NOCA](https://github.com/NVIDIA/NOCA), the 
 - Lets you choose the online model in **Settings**. If you don't choose, it uses Claude Opus 5.5.
 - Shows the steps, activity, screenshots and answer while a job runs.
 - Pauses, resumes or stops a job, takes new instructions while it runs, and runs follow-ups when it has finished.
+- Cuts the cost of longer jobs with Claude, by asking it to remember what it has already read. See [Time and cost](#time-and-cost).
+- Gets NOCA ready as soon as the page opens, and shows what NOCA does as it happens.
 - Counts tokens and estimates the cost at list prices.
 - Saves requests you use often, sends notifications, saves a report of any job, and deletes past jobs from your list.
 
 It uses only the Python standard library, so it needs no extra Python packages. NOCA itself needs [more software](#what-to-install).
 
 ## Time and cost
+
+**Cost:** NOCA sends the whole job so far to the model again at every step. Claude can remember that part and charge a twentieth of the normal price for it with the default model, but only when asked, and NOCA v0.0.2 never asks. This app does. A real web research job with 14 model requests cost $0.57 with Claude Opus 5.5, and would have cost $1.26 without this. Short jobs save less, and a job of one or two steps saves almost nothing. The page shows what each job saved.
+
+**Speed:** the page opens at once and NOCA starts by itself. With NOCA's desktop already on, it is ready a few seconds after you press **Start**. NOCA then checks its sandbox before each job, which takes about 15 seconds.
 
 Our own small jobs took from under 30 seconds to about 90 seconds and cost about $0.08 to $0.51 with Claude Opus 5.5. A website check costs more. See [what to expect](docs/how-to.md#how-long-it-takes-and-what-it-costs), with a comparison to monthly plans.
 
@@ -97,12 +103,15 @@ The app finds your sandbox and virtual machine by itself. To change something, c
 | `router_port` | Port of NOCA's model router | 8090 |
 | `reply_limit` | Longest reply, in tokens, for Claude models | 16000 |
 | `local_port` | Port the app uses to reach a model on this computer | 8792 |
+| `saver_port` | Port the app uses to make Claude cheaper. 0 turns this off | 8793 |
 | `multipass_vm` | Multipass machine to start when the desktop is off | None |
 
 ## Safety
 
 - **Your API key:** the app passes it to NOCA's router and never logs it. It saves the key only if you turn on **Save my API key**. On Windows with WSL, the saved key is encrypted with your Windows account. On other systems it is an unencrypted file that only your user account can open. Either way, programs running under your account could read it. Turning the switch off deletes it. For Anthropic, it first checks the key with a free request.
 - **Local only:** the page listens on `127.0.0.1` and refuses requests from other sites.
+- **Savings:** while the app is open, NOCA's requests to Claude pass through the app on their way to Anthropic. It adds the "remember this" mark and sends them to `api.anthropic.com` and nowhere else. Your key and the requests pass through in memory and are never written down.
+- **Starting by itself:** with a saved key, the app connects NOCA to your model as soon as the page opens. No job starts until you press **Run**, so this costs nothing. Turn off **Get NOCA ready when this app opens** in **Settings** to start it yourself.
 - **Your data:** do not type passwords, codes, card numbers or private information. Everything you type, and NOCA's screenshots, go to your model provider unless offline mode is on, and copies are kept. See [where your information goes](docs/faq.md#what-leaves-my-computer). Keep private files off that machine.
 - **Approvals:** NOCA decides which actions need approval. **Auto-approve browser and desktop actions** is on by default and answers those for you. Untick it to approve each one yourself; your choice is remembered. It can click, type and submit forms without asking, so say in your request what it must not do. NOCA's terminal tool has its own box, which clears after each job.
 - **Auto-approve can reach the terminal:** with it on, NOCA could open a terminal window on its desktop and type commands there without asking, for example if a web page misleads it. The separate terminal box does not prevent this. Untick auto-approve for websites you don't trust, and give NOCA a machine and an account that hold nothing you need to protect.
@@ -117,6 +126,10 @@ The app finds your sandbox and virtual machine by itself. To change something, c
 For Claude models, the app adds `max_output_tokens` to the sandbox's `/app/config/config.toml`. NOCA v0.0.2 leaves that value out and Anthropic rejects the request without it ([NVIDIA/NOCA#125](https://github.com/NVIDIA/NOCA/issues/125)). It does not change limits that are already set, or other providers.
 
 With **Auto-approve browser and desktop actions** on, the app edits `executor.py` inside the sandbox, so NOCA skips the question for that job. NOCA's own reset still applies: once it can't tell whether an action worked, it asks about every action again. Without this change, each approval restarts NOCA's worker, and a click can expire before it runs. The permission is renewed while the app is open and runs out after three minutes. NOCA's terminal and file transfer tools still ask.
+
+To make Claude cheaper, the app adds a `panel-saver` provider to NOCA's router and points `noca/planning` and `noca/general` at it while the app is open. It points them back when it closes. If the app is cut off, for example by a power cut, [the FAQ](docs/faq.md#noca-says-it-cant-reach-the-model) says how to put them back. This is only used when NOCA talks straight to Anthropic.
+
+To start jobs sooner, the app adds a small file, `_panel_quick.py`, to NOCA's agent in the sandbox and two lines to its `__main__.py`. NOCA's small questions, such as "is another job running?", then skip loading its AI libraries. NOCA's own code still answers them, its security checks are unchanged, and only NOCA v0.0.2 is touched. The app also reads the job records in the sandbox directly, without changing them.
 
 In offline mode, the app adds a `panel-local` provider to NOCA's router, points `noca/planning` and `noca/general` at it, and adds settings for smaller models to `config.toml`. Going back to the online model restores the routes and removes those settings. With Ollama, it also makes a copy of the model's settings named `noca-...`, which shares the original's files.
 

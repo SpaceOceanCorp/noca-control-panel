@@ -40,7 +40,13 @@ Yes, the app and NOCA are free. Your model provider charges you for each job.
 
 ### What does a job cost?
 
-Our small test jobs cost about $0.08 to $0.51 with Claude Opus 5.5 at December 2026 prices. A website check can pass $1. See [how long it takes and what it costs](how-to.md#how-long-it-takes-and-what-it-costs). The app shows an estimate for models it has prices for, and your provider's bill is the real figure.
+Our small test jobs cost about $0.08 to $0.51 with Claude Opus 5.5 at December 2026 prices. A longer one, which read three web pages and ran a search, cost $0.57. It would have cost $1.26 without the app's savings. See [how long it takes and what it costs](how-to.md#how-long-it-takes-and-what-it-costs). The app shows an estimate for models it has prices for, and your provider's bill is the real figure.
+
+### How does the app make jobs cheaper?
+
+At every step, NOCA sends the whole job so far to the model again. Claude can remember that part and charge a twentieth of the normal price for it with the default model, but only when asked. NOCA v0.0.2 never asks, so the app adds that mark to each request as it passes through. Nothing else about the request changes.
+
+It works by itself with Claude and an Anthropic key. Other providers and offline models are not affected. To turn it off, set `saver_port` to `0` in `config.json`.
 
 ### Is it cheaper than a monthly plan?
 
@@ -115,6 +121,18 @@ NOCA could not tell whether an action worked, for example because the connection
 No. It only accepts connections from your own computer.
 
 ## Problems
+
+### NOCA says it can't reach the model
+
+If the app was cut off before it could close properly, for example by a power cut, NOCA may still be sending its requests to the app. Open the app again and it repairs this by itself. To use NOCA without the app, run these in the terminal where you use NOCA. If your provider has another name, use that instead of `anthropic`:
+
+```bash
+noca router route update noca/planning --provider anthropic
+```
+
+```bash
+noca router route update noca/general --provider anthropic
+```
 
 ### Auto-approve is slow, or stopped
 

@@ -6,6 +6,8 @@ on 127.0.0.1 only. API keys are passed to NOCA's router and are never written
 to disk or logged by this app.
 """
 import base64
+import concurrent.futures
+import contextlib
 import http.server
 import json
 import os
@@ -29,6 +31,8 @@ from pathlib import Path
 
 import local_models
 from key_store import KeyStore, KeyStoreError
+from reader import NoReader, Reader
+from saver import Saver, SaverError
 
 HERE = Path(__file__).resolve().parent
 TASK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -39,15 +43,23 @@ MULTIPASS = ("multipass", "/mnt/c/Program Files/Multipass/bin/multipass.exe")
 EDGE = "/mnt/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
 PAGE = (HERE / "index.html").read_text(encoding="utf-8")  # read once, so an update never mixes old and new
 FINISHED = ("completed", "failed", "stopped")
-# US dollars per million tokens (input, output). List prices, December 2026.
+ANTHROPIC = "https://api.anthropic.com"
+ALIASES = ("noca/planning", "noca/general")  # NOCA's two routes to a model
+LOCAL_PROVIDER, SAVER_PROVIDER = "panel-local", "panel-saver"
+# US dollars per million tokens: read for the first time, answered, remembered, newly remembered.
+# "Remembered" is what saver.py asks Claude to keep. List prices, December 2026.
 PRICES_DATE = "December 2026"
 PRICES = {
-    "claude-fable-5-2": (8, 40), "claude-opus-5-6": (4, 20), "claude-opus-5-5": (4, 20),
-    "claude-opus-5": (5, 25), "claude-sonnet-5-6": (2, 10), "claude-sonnet-5-5": (2, 10),
-    "claude-sonnet-5": (2, 10), "claude-sonnet-4-6": (3, 15), "claude-haiku-4-5": (1, 5),
-    "claude-haiku-5-5": (0.5, 2.5),  # its price for long prompts; short ones cost less, so this never guesses low
+    "claude-fable-5-2": (8, 40, 0.2, 10), "claude-opus-5-6": (4, 20, 0.2, 5), "claude-opus-5-5": (4, 20, 0.2, 5),
+    "claude-opus-5": (5, 25, 0.5, 6.25), "claude-sonnet-5-6": (2, 10, 0.1, 2.5), "claude-sonnet-5-5": (2, 10, 0.1, 2.5),
+    "claude-sonnet-5": (2, 10, 0.2, 2.5), "claude-sonnet-4-6": (3, 15, 0.3, 3.75), "claude-haiku-4-5": (1, 5, 0.1, 1.25),
+    "claude-haiku-5-5": (0.1, 0.5, 0.01, 0.125),
 }
+LONG_PRICES = {"claude-haiku-5-5": (100_000, (0.5, 2.5, 0.05, 0.625))}  # requests over this many tokens cost more
 DEFAULT_MODEL = "claude-opus-5-5"  # used when nobody has chosen one, and the only one tested with NOCA
+# A real finished job from December 24, 2026: 14 requests that read three pages and ran a web search. Tokens read
+# once by planning and the final check, read by the work itself, read again at later steps, and answered.
+TYPICAL = (39_664, 36_535, 192_334, 9_466)
 CHOICES = [("claude-opus-5-5", "Claude Opus 5.5"), ("claude-opus-5-6", "Claude Opus 5.6"),
            ("claude-sonnet-5-6", "Claude Sonnet 5.6"), ("claude-haiku-5-5", "Claude Haiku 5.5"),
            ("claude-fable-5-2", "Claude Fable 5.2")]
@@ -78,9 +90,11 @@ HOSTS = {f"localhost:{PORT}", f"127.0.0.1:{PORT}"}
 ORIGINS = {f"http://{h}" for h in HOSTS}
 STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") \
     / "noca-control-panel"
-DELETED_FILE, OFFLINE_FILE = STATE / "deleted.json", STATE / "offline.json"
+DELETED_FILE, OFFLINE_FILE, SAVER_FILE, AUTO_FILE = (
+    STATE / name for name in ("deleted.json", "offline.json", "saver.json", "auto-start-off"))
 key_store = KeyStore(STATE / "key.json")
 LOCAL_PORT = int(CONFIG.get("local_port", 8792))
+SAVER_PORT = int(CONFIG.get("saver_port", 8793))  # 0 turns the savings off
 
 
 # ---------------------------------------------------------------- NOCA itself
@@ -121,19 +135,50 @@ def port_open(host, port, timeout=1.0):
         return False
 
 
+def together(*works):
+    """Do several slow things at the same time. Raises the first error, in the order given."""
+    with concurrent.futures.ThreadPoolExecutor(len(works)) as pool:
+        doing = [pool.submit(work) for work in works]
+    return [one.result() for one in doing]
+
+
 class Cached:
-    """Remember a slow answer for a while. Errors are not remembered."""
+    """Remember a slow answer for a while. Errors are not remembered.
+
+    An answer that has become old is still given at once, while a new one is fetched in the background, so
+    nobody waits for it. After twice the time it is too old for that."""
 
     def __init__(self, work, seconds):
         self.work, self.seconds = work, seconds
-        self.lock, self.at, self.value = threading.Lock(), None, None
+        self.lock, self.at, self.value, self.renewing = threading.Lock(), None, None, threading.Event()
 
-    def get(self, fresh=False):
+    def get(self, fresh=False, within=None):
+        """fresh asks again now. within=5 accepts an answer up to 5 seconds old."""
+        at, value = self.at, self.value
+        age = None if at is None else time.monotonic() - at
+        if not fresh and age is not None:
+            if age <= (self.seconds if within is None else within):
+                return value
+            if within is None and age <= 2 * self.seconds:
+                if not self.renewing.is_set():
+                    self.renewing.set()
+                    threading.Thread(target=self.renew, daemon=True).start()
+                return value
+        began = time.monotonic()
         with self.lock:
-            if fresh or self.at is None or time.monotonic() - self.at > self.seconds:
-                self.value = self.work()
-                self.at = time.monotonic()
+            if not fresh and self.at is not None and self.at >= began:
+                return self.value  # somebody else just asked
+            self.value = self.work()
+            self.at = time.monotonic()
             return self.value
+
+    def renew(self):
+        try:
+            self.get(fresh=True)
+        except AppError:
+            self.at = None  # the next one to ask finds out what is wrong
+        finally:
+            self.renewing.clear()
 
 
 def pick_sandbox(boxes):
@@ -159,14 +204,17 @@ def wsl_host():
 
 
 def read_setup():
-    box = pick_sandbox(noca_json("sandbox", "list").get("sandboxes") or []) or {}
-    vms = noca_json("vm", "list").get("vms") or []
+    boxes, vms, providers, routes = together(
+        lambda: noca_json("sandbox", "list").get("sandboxes") or [], lambda: noca_json("vm", "list").get("vms") or [],
+        lambda: noca_json("router", "provider", "list").get("providers") or [],
+        lambda: noca_json("router", "route", "list").get("routes") or [])
+    box = pick_sandbox(boxes) or {}
     vm = next((v for v in vms if v.get("id") == box.get("linked_vm")), {})
-    providers = {p.get("name"): p for p in noca_json("router", "provider", "list").get("providers") or []}
+    providers = {p.get("name"): p for p in providers}
     models, keys = {}, {}
-    for route in noca_json("router", "route", "list").get("routes") or []:
-        provider = providers.get(route.get("provider")) or {}
-        if route.get("alias") in ("noca/planning", "noca/general"):
+    for route in routes:
+        provider = providers.get(saving.real(route.get("provider"))) or {}
+        if route.get("alias") in ALIASES:
             models[route["alias"]] = route.get("model")
             if provider.get("key_label"):
                 keys[provider["key_label"]] = provider
@@ -178,7 +226,11 @@ def read_setup():
 
 
 setup = Cached(read_setup, 30)
-gateway = Cached(lambda: noca_json("gateway", "status").get("status") == "connected", 20)
+gateway = Cached(lambda: noca_json("gateway", "status"), 20)
+
+
+def gateway_on(fresh=False):
+    return gateway.get(fresh).get("status") == "connected"
 
 
 def sandbox():
@@ -203,16 +255,20 @@ def service_open(host, port, timeout=3.0):
         return False
 
 
+def services_up(host):
+    """Which of the desktop's three services answer, asking all of them at the same time."""
+    return together(*(lambda port=port: service_open(host, port) for port in VM_PORTS))
+
+
 def desktop_open(info):
-    return bool(info["host"]) and all(service_open(info["host"], p) for p in VM_PORTS)
+    return bool(info["host"]) and all(services_up(info["host"]))
 
 
 def health(fresh=False):
     value = {"gateway": False, "sandbox": False, "desktop": False, "relay": False,
              "models": [], "keys": [], "vm": None, "online": None}
     try:
-        value["gateway"] = gateway.get(fresh)
-        info = setup.get(fresh)
+        value["gateway"], info = together(lambda: gateway_on(fresh), lambda: setup.get(fresh))
         value.update(sandbox=info["sandbox_ready"], desktop=desktop_open(info),
                      relay=info["relay"] and wake_failed.is_set(),
                      vm=info["vm"], keys=sorted(info["keys"]),
@@ -224,9 +280,9 @@ def health(fresh=False):
     except AppError as error:
         value["problem"] = str(error)
     value["router"] = port_open("127.0.0.1", ROUTER_PORT)
-    value["offline"] = offline.view()
+    value["offline"], value["saving"] = offline.view(), saving.on
     value["key"] = {"saved": key_store.saved, "encrypted": key_store.encrypted, "held": bool(key_store.current)}
-    value["starting"] = start_lock.locked()
+    value["starting"], value["auto_start"] = start_lock.locked(), auto_start.on
     value["ready"] = all(value[k] for k in ("gateway", "sandbox", "desktop", "router")) and \
         (not offline.on or value["offline"]["running"])
     return value
@@ -240,9 +296,9 @@ wake_failed = threading.Event()  # Start could not wake the desktop, so the conn
 
 def check_key(provider, key):
     """Ask Anthropic for its model list. This costs nothing and proves the key works."""
-    if provider.get("type") != "anthropic" or provider.get("endpoint") != "https://api.anthropic.com":
+    if provider.get("type") != "anthropic" or provider.get("endpoint") != ANTHROPIC:
         return
-    request = urllib.request.Request("https://api.anthropic.com/v1/models?limit=1",
+    request = urllib.request.Request(ANTHROPIC + "/v1/models?limit=1",
                                      headers={"x-api-key": key, "anthropic-version": "2023-06-01"})
     try:
         with urllib.request.urlopen(request, timeout=20):
@@ -255,35 +311,70 @@ def check_key(provider, key):
         raise AppError("Could not reach Anthropic. Check your internet connection.") from None
 
 
+WAKE = "Waking NOCA's desktop"
+
+
+wake_lock = threading.Lock()
+
+
 def wake_desktop(info):
+    """Returns at once when the desktop is on. Asked twice, the second waits for the first."""
+    with wake_lock:
+        if desktop_open(info):
+            return True
+        wake_up(info)
+        return False
+
+
+def wake_up(info):
     wake_failed.clear()
     name = CONFIG.get("multipass_vm")
     program = next((p for p in map(shutil.which, MULTIPASS) if p), None)
     if name and program:
-        progress.say("Checking its virtual machine")
+        progress.say(WAKE, "Checking its virtual machine")
         try:
             subprocess.run([program, "start", name], capture_output=True, timeout=150, stdin=subprocess.DEVNULL)
         except (OSError, subprocess.TimeoutExpired):
             pass
     if info["vm"]:
-        progress.say("Starting its screen, browser and terminal")
+        progress.say(WAKE, "Starting its screen, browser and terminal")
         try:
             noca("vm", "services", "start", info["vm"], timeout=120)
         except AppError:
             pass  # the wait below decides whether the desktop is there
     if not (name and program or info["vm"]):
         return
-    for _ in range(20):
-        up = [label for label, port in zip(("screen", "browser", "terminal"), VM_PORTS) if service_open(info["host"], port)]
+    for _ in range(80):
+        up = [label for label, answers in zip(("screen", "browser", "terminal"), services_up(info["host"])) if answers]
         if len(up) == len(VM_PORTS):
             return
-        progress.say("Answering so far: " + (", ".join(up) or "nothing yet"))
-        time.sleep(2)
+        progress.say(WAKE, "Answering so far: " + (", ".join(up) or "nothing yet"))
+        time.sleep(0.5)
     wake_failed.set()
 
 
+class Changes:
+    """Lets the page hear about news at once, instead of asking again and again."""
+
+    def __init__(self):
+        self.turn, self.count = threading.Condition(), 1
+
+    def bump(self):
+        with self.turn:
+            self.count += 1
+            self.turn.notify_all()
+
+    def wait(self, seen, seconds=25):
+        with self.turn:
+            self.turn.wait_for(lambda: self.count != seen, seconds)
+            return {"n": self.count}
+
+
+changes = Changes()
+
+
 class Progress:
-    """What starting up is doing, step by step, for the page to show."""
+    """What starting up is doing, step by step, for the page to show. Several steps can be busy at once."""
 
     def __init__(self):
         self.lock, self.steps, self.began, self.ended = threading.Lock(), [], 0.0, 0.0
@@ -292,30 +383,33 @@ class Progress:
         with self.lock:
             self.began, self.ended = time.monotonic(), 0.0
             self.steps = [{"text": n, "state": "waiting", "note": "", "from": 0.0, "to": 0.0} for n in names]
+        changes.bump()
 
-    def next(self, note=""):
-        """Finish the current step and move on to the one after it."""
-        with self.lock:
-            now = time.monotonic()
-            for step in self.steps:
-                if step["state"] == "working":
-                    step.update(state="done", to=now, note=note)
-                elif step["state"] == "waiting":
-                    step.update({"state": "working", "from": now})
-                    return
-
-    def say(self, note):
+    def change(self, text, **new):
         with self.lock:
             for step in self.steps:
-                if step["state"] == "working":
-                    step["note"] = note
+                if step["text"] == text:
+                    step.update(new)
+        changes.bump()
 
-    def end(self, error=""):
+    def say(self, text, note):
+        self.change(text, note=note)
+
+    @contextlib.contextmanager
+    def step(self, text):
+        """Shows a step as busy while its work runs, and as failed when that goes wrong."""
+        self.change(text, **{"state": "working", "from": time.monotonic()})
+        try:
+            yield
+        except Exception as error:
+            safe = isinstance(error, (AppError, local_models.LocalError, KeyStoreError))
+            self.change(text, state="failed", to=time.monotonic(), note=str(error) if safe else "Something went wrong.")
+            raise
+        self.change(text, state="done", to=time.monotonic())
+
+    def end(self):
         with self.lock:
             self.ended = time.monotonic()
-            for step in self.steps:
-                if step["state"] == "working":
-                    step.update(state="failed" if error else "done", to=self.ended, note=error)
 
     def view(self):
         with self.lock:
@@ -332,102 +426,207 @@ def start_all(keys, save=False):
     if not start_lock.acquire(blocking=False):
         raise AppError("NOCA is already starting.")
     try:
-        progress.begin([])
-        running = port_open("127.0.0.1", ROUTER_PORT)
+        return start_parts(keys, save)
+    finally:
+        progress.end()
+        start_lock.release()
+        changes.bump()
+
+
+def start_parts(keys, save):
+    """The model connection, the gateway and the desktop do not need each other, so they start side by side."""
+    progress.begin([])
+    running = port_open("127.0.0.1", ROUTER_PORT)
+    info = setup.get(within=5)
+    if len(info["models"]) < len(ALIASES):
+        online.fill_in()
         info = setup.get(fresh=True)
-        if len(info["models"]) < len(ALIASES):
-            online.fill_in()
-            info = setup.get(fresh=True)
-        needed = info["keys"]
-        keys = {label: keys[label] for label in needed if keys.get(label)}
-        stored = bool(needed) and key_store.saved and len(keys) < len(needed) and (bool(keys) or not running)
-        if (keys or not running) and len(keys) < len(needed) and not stored:
-            missing = ", ".join(sorted(set(needed) - set(keys)))
-            raise AppError(f"Paste your API key first ({missing}).")
-        connect = bool(keys) or not running
-        progress.begin([*(["Opening your saved key"] if stored else []), *(["Checking your key"] if needed and connect else []),
-                        *(["Finding your model on this computer"] if offline.on else []), "Starting the gateway",
-                        "Waking NOCA's desktop", "Connecting the model", "Testing the connection"])
-        progress.next()
+    needed = info["keys"]
+    keys = {label: keys[label] for label in needed if keys.get(label)}
+    stored = bool(needed) and key_store.saved and len(keys) < len(needed) and (bool(keys) or not running)
+    if (keys or not running) and len(keys) < len(needed) and not stored:
+        missing = ", ".join(sorted(set(needed) - set(keys)))
+        raise AppError(f"Paste your API key first ({missing}).")
+    connect = bool(keys) or not running
+    opening, checking, finding = "Opening your saved key", "Checking your key", "Finding your model on this computer"
+    gate, model, test = "Starting the gateway", "Connecting the model", "Testing the connection"
+    progress.begin([*([opening] if stored else []), *([checking] if needed and connect else []),
+                    *([finding] if offline.on else []), gate, WAKE, model, test])
+
+    def check(keys):
+        with progress.step(checking):
+            for label, key in keys.items():
+                if not re.fullmatch(r"[\x21-\x7e]{8,400}", key):
+                    raise AppError("That does not look like an API key.")
+                check_key(needed[label], key)
+            if keys:
+                key_store.current = keys
+                if save:
+                    progress.say(checking, "Saving your key")
+                    key_store.save(keys)
+                    progress.say(checking, "")
+
+    def connect_model(keys):
         if stored:
-            keys = {**{k: v for k, v in key_store.load().items() if k in needed}, **keys}
-            if len(keys) < len(needed):
-                raise AppError("Your saved key is not for this model. Paste your API key.")
-            progress.next()
-        for label, key in keys.items():
-            if not re.fullmatch(r"[\x21-\x7e]{8,400}", key):
-                raise AppError("That does not look like an API key.")
-            check_key(needed[label], key)
-        if keys:
-            key_store.current = keys
-            if save:
-                progress.say("Saving your key")
-                key_store.save(keys)
-        if needed and connect:
-            progress.next()
+            with progress.step(opening):
+                keys = {**{k: v for k, v in key_store.load().items() if k in needed}, **keys}
+                if len(keys) < len(needed):
+                    raise AppError("Your saved key is not for this model. Paste your API key.")
+            check(keys)
         if offline.on:
-            with offline.lock:
+            with progress.step(finding), offline.lock:
                 offline.connect()
-            progress.next()
-        if not gateway.get(fresh=True):
-            noca("gateway", "start", timeout=150)
-            progress.next()
-        else:
-            progress.next("Already on")
-        if not desktop_open(info):
-            wake_desktop(info)
-            progress.next("It did not answer" if wake_failed.is_set() else "")
-        else:
-            progress.next("Already on")
-        if connect:
+        with progress.step(model):
+            saving.attach()
+            if not connect:
+                return progress.say(model, "Already on")
             if running:
                 noca("router", "stop")
             unused = offline.missing_keys() if offline.on else {}
             noca("router", "start", env={**os.environ, **unused, **keys})
             if offline.on:
                 offline.save(keyless=bool(unused))
-        for _ in range(20):
-            if port_open("127.0.0.1", ROUTER_PORT):
-                break
-            time.sleep(0.5)
-        progress.next("" if connect else "Already on")
-        state = health(fresh=True)
-        if state["sandbox"] and state["router"]:
-            noca("router", "probe", sandbox())
-            set_reply_limit()
-        if state["ready"]:
-            fill_desktop()
-        progress.end("" if state["ready"] else "NOCA is not ready yet. Check what is off under Settings.")
-        return state
+            for _ in range(100):
+                if port_open("127.0.0.1", ROUTER_PORT):
+                    break
+                time.sleep(0.1)
+
+    def start_gateway():
+        with progress.step(gate):
+            if gateway_on(fresh=True):
+                progress.say(gate, "Already on")
+            else:
+                noca("gateway", "start", timeout=150)
+
+    def start_desktop():
+        with progress.step(WAKE):
+            was_on = wake_desktop(info)
+            progress.say(WAKE, "Already on" if was_on else "It did not answer" if wake_failed.is_set() else "")
+
+    if needed and connect and not stored:
+        check(keys)  # first, so that a typing mistake shows at once
+    together(lambda: connect_model(keys), start_gateway, start_desktop)
+    with progress.step(test):
+        state, trouble = together(lambda: health(fresh=True), prepare)
+        if trouble and state["sandbox"] and state["router"]:
+            raise trouble
+    if state["ready"]:
+        fill_desktop()
+    else:
+        progress.change(test, state="failed", note="NOCA is not ready yet. Check what is off under Settings.")
+    return state
+
+
+def get_ready():
+    """Runs when the app opens, so that NOCA is ready by the time a request has been typed. Costs nothing:
+    no model is asked anything. Without a saved key only the slow part, the desktop, is started."""
+    if offline.on:
+        reconnect()
+    else:
+        saving.attach()
+    if not auto_start.on:
+        return
+    try:
+        if key_store.saved or offline.on or port_open("127.0.0.1", ROUTER_PORT):
+            start_all({})
+        else:
+            info = setup.get()
+            together(lambda: gateway_on() or noca("gateway", "start", timeout=150), lambda: wake_desktop(info))
     except (AppError, local_models.LocalError, KeyStoreError) as error:
-        progress.end(str(error))
-        raise
-    except Exception:
-        progress.end("Something went wrong.")
-        raise
-    finally:
-        start_lock.release()
+        print(f"NOCA did not start by itself: {error}", flush=True)
+    changes.bump()
 
 
-def container():
+class AutoStart:
+    """Whether NOCA gets ready as soon as the app opens. On, unless it was turned off."""
+
+    def __init__(self, path=AUTO_FILE):
+        self.path = path
+
+    @property
+    def on(self):
+        return not self.path.exists()
+
+    def set(self, on):
+        if on:
+            self.path.unlink(missing_ok=True)
+        else:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text("off", encoding="utf-8")
+
+
+auto_start = AutoStart()
+
+
+def prepare():
+    """Everything the sandbox needs before the first job. Returns what went wrong, or None."""
+    try:
+        together(lambda: noca("router", "probe", sandbox()), set_reply_limit, quick_checks)
+    except AppError as error:
+        return error
+    return None
+
+
+def find_container():
     try:
         done = subprocess.run(["docker", "ps", "--filter", f"name=--{sandbox()}-", "--format", "{{.Names}}"],
                               capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
-        return None
-    names = [n for n in done.stdout.split() if not n.endswith("-supervisor")]
-    return names[0] if len(names) == 1 else None
+        done = None
+    names = [n for n in done.stdout.split() if not n.endswith("-supervisor")] if done else []
+    if len(names) != 1:
+        raise AppError("The NOCA sandbox is not running. Check that Docker is open.")
+    return names[0]
+
+
+container = Cached(find_container, 300)
 
 
 def in_container(*args, stdin=None, root=False):
-    name = container()
-    if not name:
-        raise AppError("The NOCA sandbox is not running. Check that Docker is open.")
+    for fresh in (False, True):  # the second time only when the sandbox was replaced since the name was looked up
+        try:
+            done = subprocess.run(["docker", "exec", *(["-i"] if stdin else []), *(["-u", "0"] if root else []),
+                                   container.get(fresh), *args], capture_output=True, timeout=25, input=stdin or b"")
+        except (OSError, subprocess.TimeoutExpired):
+            raise AppError("The NOCA sandbox did not answer. Try again in a moment.") from None
+        if not (done.returncode and done.stderr.startswith(b"Error response from daemon")):
+            break
+    return done
+
+
+def peek_command():
+    code = base64.b64encode((HERE / "peek.py").read_bytes()).decode()
     try:
-        return subprocess.run(["docker", "exec", *(["-i"] if stdin else []), *(["-u", "0"] if root else []), name, *args],
-                              capture_output=True, timeout=25, input=stdin or b"")
-    except (OSError, subprocess.TimeoutExpired):
-        raise AppError("The NOCA sandbox did not answer. Try again in a moment.") from None
+        name = container.get()
+    except AppError:
+        raise NoReader("no sandbox") from None
+    return ["docker", "exec", "-i", name, "python3", "-u", "-c", f"import base64;exec(base64.b64decode('{code}').decode())"]
+
+
+def news():
+    """NOCA wrote something down: look after the jobs and tell the page right away."""
+    watch.wake.set()
+    queue.wake.set()
+    changes.bump()
+
+
+reader = Reader(peek_command, lambda: news())
+
+
+def quick_read(what, **more):
+    """Read NOCA's records the quick way. None means that only NOCA itself can answer."""
+    try:
+        return reader.ask(what, **more)
+    except NoReader:
+        return None
+    except LookupError as error:
+        raise AppError(str(error)) from None
+
+
+def quick_checks():
+    """Makes NOCA's own checks before each job quick; see quick_start.py. Jobs also run without it, only later."""
+    with contextlib.suppress(AppError):
+        in_container("python3", "-", "on", root=True, stdin=(HERE / "quick_start.py").read_bytes())
 
 
 def set_reply_limit():
@@ -450,10 +649,6 @@ def quick_approve(task_id, on):
 
 
 # --------------------------------------------------------------- Offline mode
-
-ALIASES = ("noca/planning", "noca/general")
-LOCAL_PROVIDER = "panel-local"
-
 
 class Offline:
     """Points NOCA at a model on this computer, and back at the model it used before."""
@@ -516,7 +711,7 @@ class Offline:
                 raise AppError("That model is no longer available. Press Find my models again.")
             if model["tools"] is False:
                 raise AppError("That model can't use tools, so NOCA can't work with it.")
-            routes = {r["alias"]: r for r in noca_json("router", "route", "list").get("routes") or []}
+            routes = {r["alias"]: {**r, "provider": saving.real(r["provider"])} for r in noca_json("router", "route", "list").get("routes") or []}
             before = {a: {"provider": routes[a]["provider"], "model": routes[a]["model"]}
                       for a in ALIASES if a in routes and routes[a]["provider"] != LOCAL_PROVIDER}
             self.save(model=model, **({"before": before} if before else {}))
@@ -533,6 +728,7 @@ class Offline:
                     noca("router", "route", "add", "--alias", alias, "--provider", LOCAL_PROVIDER, "--model", name,
                          "--timeout", "600")
             self.save(on=True)
+            saving.stop()  # the routes no longer lead there
             self.tune("local")
 
     def switch_off(self):
@@ -544,6 +740,7 @@ class Offline:
                 noca("router", "route", "update", alias, "--provider", old["provider"], "--model", old["model"])
             self.tune("cloud")
             self.save(on=False)
+            saving.attach()
             self.stop()
             if self.saved.get("keyless"):  # the router was started without the online key
                 if port_open("127.0.0.1", ROUTER_PORT):
@@ -575,12 +772,13 @@ class Online:
     def routes(self):
         """The online routes, also while offline mode is standing in for them."""
         listed = noca_json("router", "route", "list").get("routes") or []
-        now = {r["alias"]: {"provider": r.get("provider"), "model": r.get("model")} for r in listed
+        now = {r["alias"]: {"provider": saving.real(r.get("provider")), "model": r.get("model")} for r in listed
                if r.get("alias") in ALIASES and r.get("provider") != LOCAL_PROVIDER}
         return {**(offline.saved.get("before") or {}), **now} if offline.on else now
 
     def providers(self):
-        return {p.get("name"): p for p in noca_json("router", "provider", "list").get("providers") or []}
+        return {p.get("name"): p for p in noca_json("router", "provider", "list").get("providers") or []
+                if p.get("name") != SAVER_PROVIDER}
 
     def fill_in(self):
         """Give NOCA the default model where it has none, if Anthropic is set up."""
@@ -614,10 +812,10 @@ class Online:
                 return
             try:
                 for alias in ALIASES:
-                    noca("router", "route", "update", alias, "--provider", new[alias]["provider"], "--model", model)
+                    noca("router", "route", "update", alias, "--provider", saving.through(new[alias]["provider"]), "--model", model)
             except AppError:
                 for alias in ALIASES:  # never leave the two halves on different models
-                    quiet(noca, "router", "route", "update", alias, "--provider", routes[alias]["provider"],
+                    quiet(noca, "router", "route", "update", alias, "--provider", saving.through(routes[alias]["provider"]),
                           "--model", routes[alias]["model"])
                 raise
 
@@ -625,9 +823,9 @@ class Online:
     def check(provider, model):
         """Ask Anthropic whether this key can use the model. It is free, and skipped when no key is held."""
         key = key_store.current.get(provider.get("key_label"))
-        if not key or provider.get("endpoint") != "https://api.anthropic.com":
+        if not key or provider.get("endpoint") != ANTHROPIC:
             return
-        request = urllib.request.Request("https://api.anthropic.com/v1/models/" + urllib.parse.quote(model, safe=""),
+        request = urllib.request.Request(ANTHROPIC + "/v1/models/" + urllib.parse.quote(model, safe=""),
                                          headers={"x-api-key": key, "anthropic-version": "2023-06-01"})
         try:
             with urllib.request.urlopen(request, timeout=20):
@@ -646,11 +844,113 @@ class Online:
             models = [m for m in info["models"].values() if m]
             claude = not info["keys"] or all(self.is_anthropic(p) for p in info["keys"].values())
         return {"model": models[0] if len(set(models)) == 1 else None, "default": DEFAULT_MODEL if claude else None,
-                "choices": [{"id": i, "name": n, "in": PRICES[i][0], "out": PRICES[i][1], "tested": i == DEFAULT_MODEL}
+                "choices": [{"id": i, "name": n, "job": round(typical_cost(i), 3), "tested": i == DEFAULT_MODEL}
                             for i, n in CHOICES] if claude else []}
 
 
+def typical_cost(model):
+    """What that job would cost with this model, to compare them by."""
+    once, new, again, out = TYPICAL
+    price = PRICES[model]
+    return ((once * price[0] + new * price[3] + again * price[2] if saving.expected else (once + new + again) * price[0])
+            + out * price[1]) / 1_000_000
+
+
 online = Online()
+
+
+class Saving:
+    """Sends NOCA's requests to Claude through saver.py while the panel is open, which makes them much cheaper.
+
+    Only NOCA's two routes change, and they are put back when the panel closes, so NOCA also works without it.
+    It is only used for requests that go straight to Anthropic. If anything about it fails, NOCA keeps working
+    the way it did before, at the normal price."""
+
+    def __init__(self, path=SAVER_FILE, port=SAVER_PORT):
+        self.path, self.wanted, self.saver, self.on, self.tried = path, port > 0, Saver(port), False, False
+        try:
+            self.behind = json.loads(path.read_text(encoding="utf-8"))["provider"]
+        except (OSError, ValueError, KeyError, TypeError):
+            self.behind = "anthropic"
+
+    def real(self, provider):
+        """The provider that really answers, behind the saver."""
+        return self.behind if provider == SAVER_PROVIDER else provider
+
+    def through(self, provider):
+        return SAVER_PROVIDER if self.on and provider == self.behind else provider
+
+    @property
+    def expected(self):
+        """True as well while the app is still opening and has not tried yet."""
+        return self.on or (self.wanted and not self.tried)
+
+    def attach(self):
+        """Returns True when NOCA's requests go through the saver."""
+        with offline.lock:
+            if self.wanted and not self.on and not offline.on:
+                try:
+                    self.on = self.lead_there()
+                except (AppError, SaverError, OSError) as error:
+                    print(f"Savings are off: {error}", flush=True)
+                    self.detach()
+            self.tried = True
+            return self.on
+
+    def lead_there(self):
+        listed, known = together(lambda: noca_json("router", "route", "list").get("routes") or [],
+                                 lambda: noca_json("router", "provider", "list").get("providers") or [])
+        routes = [r for r in listed if r.get("alias") in ALIASES]
+        providers = {p.get("name"): p for p in known}
+        used = {self.real(r.get("provider")) for r in routes}
+        behind = providers.get(next(iter(used))) if len(used) == 1 else None
+        if not behind or behind.get("type") != "anthropic" or behind.get("endpoint") != ANTHROPIC or not behind.get("key_label"):
+            return False
+        self.saver.start()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps({"provider": behind["name"]}), encoding="utf-8")
+        self.behind = behind["name"]
+        address, stand_in = f"http://127.0.0.1:{self.saver.port}", providers.get(SAVER_PROVIDER)
+        if stand_in and (stand_in.get("endpoint"), stand_in.get("key_label")) != (address, behind["key_label"]):
+            self.lead_back(routes)
+            routes = [{**r, "provider": self.behind} for r in routes]
+            noca("router", "provider", "delete", SAVER_PROVIDER)
+            stand_in = None
+        if not stand_in:
+            source = "--api-key-env" if re.fullmatch(r"[A-Z_][A-Z0-9_]*", behind["key_label"]) else "--api-key-ref"
+            noca("router", "provider", "create", "--name", SAVER_PROVIDER, "--type", "anthropic",
+                 "--base-url", address, source, behind["key_label"])
+        for route in routes:
+            if route.get("provider") != SAVER_PROVIDER:
+                noca("router", "route", "update", route["alias"], "--provider", SAVER_PROVIDER)
+        threading.Thread(target=self.saver.lines.warm, daemon=True).start()
+        return True
+
+    def lead_back(self, routes):
+        for route in routes:
+            if route.get("provider") == SAVER_PROVIDER:
+                noca("router", "route", "update", route["alias"], "--provider", self.behind)
+
+    def detach(self):
+        """Send NOCA's requests straight to Anthropic again."""
+        with offline.lock:
+            try:
+                self.lead_back(noca_json("router", "route", "list").get("routes") or [])
+            except AppError as error:
+                print(f"NOCA's routes could not be put back: {error}", flush=True)
+            self.stop()
+
+    def close(self):
+        with offline.lock:  # waits for a change that is still being made
+            if self.on:
+                self.detach()
+
+    def stop(self):
+        self.on = False
+        self.saver.stop()
+
+
+saving = Saving()
 
 
 def reconnect():
@@ -712,13 +1012,13 @@ def post_model(body):
 class Hands:
     """Keeps one helper running in the sandbox that shows the desktop and passes on clicks; see hands.py."""
 
-    IDLE = 90
+    IDLE = 1800  # it takes four seconds to start again
 
     def __init__(self):
         self.lock, self.process, self.lines, self.timer = threading.RLock(), None, None, None
 
     def command(self):
-        gate = noca_json("gateway", "status")
+        gate = gateway.get()
         name, server = gate.get("gateway"), gate.get("server")
         found = sorted((Path.home() / ".noca" / "openshell").glob(f"v{gate.get('version')}/*/openshell"))
         if not (name and server and found):
@@ -836,10 +1136,11 @@ class Watch:
         with self.lock:
             return dict(self.jobs.get(task_id) or {"auto": False, "limit": None, "note": "", "asks": False, "say": [], "quick": 0})
 
-    def set(self, task_id, **changes):
+    def set(self, task_id, **news):
         with self.lock:
-            self.jobs[task_id] = {**self.get(task_id), **changes}
+            self.jobs[task_id] = {**self.get(task_id), **news}
         self.wake.set()
+        changes.bump()
 
     def set_asks(self, task_id, asks):
         """Remember whether the job has a question only the person can answer."""
@@ -936,6 +1237,7 @@ class Watch:
             except Exception as error:  # keep watching; the next pass tries again
                 print("watch:", type(error).__name__, flush=True)
                 active = True
+            time.sleep(0.2)  # NOCA often writes several things at once
             self.wake.wait(2 if active else 60)
             self.wake.clear()
 
@@ -982,6 +1284,7 @@ class Queue:
             for job in self.jobs:
                 if job["id"] == task_id and job["state"] == "queued":
                     job.update(state="stopped", error="Removed from the queue before it started.")
+                    changes.bump()
                     return True
         return False
 
@@ -1009,8 +1312,8 @@ class Queue:
                 return False
             job["state"] = "starting"
         try:
-            set_reply_limit()
-            watch.quicken(job["id"])
+            changes.bump()
+            together(set_reply_limit, lambda: watch.quicken(job["id"]))
             fill_desktop()
             args = ["task", "start", sandbox(), f"--task-id={job['id']}", f"--query={job['query']}"]
             if job["unattended"]:
@@ -1031,6 +1334,7 @@ class Queue:
             except Exception as error:  # keep the queue alive; the next pass tries again
                 print("queue:", type(error).__name__, flush=True)
                 waiting = True
+            changes.bump()
             self.wake.wait(3 if waiting else 60)
             self.wake.clear()
 
@@ -1039,7 +1343,29 @@ queue = Queue()
 
 
 def raw_tasks():
-    return noca_json("task", "list", sandbox()).get("tasks") or []
+    quick = quick_read("list")
+    return (noca_json("task", "list", sandbox()) if quick is None else quick).get("tasks") or []
+
+
+# NOCA's own tools. Calls to other tool servers are checked by NOCA itself before it shows them.
+OWN_TOOLS = {"browser", "computer", "computer_action", "accessibility", "terminal", "local_file", "transfer_artifact",
+             "transfer_status", "wait", "inspect_image", "zoom_screenshot", "step_details", "recall_context",
+             "load_capability", "search_tools"}
+
+
+def raw_status(task_id):
+    quick = quick_read("status", id=task_id)
+    asked = [a for r in (quick or {}).get("requests") or [] if r.get("status") == "pending"
+             for a in (r.get("payload") or {}).get("approvals") or []]
+    if quick is None or any(a.get("tool") not in OWN_TOOLS for a in asked):
+        return noca_json("task", "status", sandbox(), "--task-id", task_id)
+    return quick
+
+
+def raw_events(task_id, after):
+    quick = quick_read("events", id=task_id, after=after)
+    return (noca_json("task", "events", sandbox(), "--task-id", task_id, "--after", str(after))
+            if quick is None else quick).get("events") or []
 
 
 def busy_job(ignore=None):
@@ -1101,7 +1427,7 @@ def task_view(task_id):
     if local and local["state"] in ("queued", "stopped"):
         return blank_view(local)
     try:
-        raw = noca_json("task", "status", sandbox(), "--task-id", task_id)
+        raw = raw_status(task_id)
     except AppError:
         if local:
             return blank_view(local)
@@ -1189,6 +1515,8 @@ def plain_action(approval):
         return "Run a command in the terminal" if args.get("shell_command") else "Use the terminal"
     if approval.get("tool") == "computer_action":
         return plain_desktop(args.get("actions"))
+    if approval.get("tool") in ("step_details", "recall_context"):
+        return "Reread its own notes from earlier in this job"
     if approval.get("tool") != "browser":
         return ""
     if args.get("command") == "navigate":
@@ -1234,11 +1562,16 @@ def describe_event(event):
     return "Got the answer" if kind == "response_recorded" else None
 
 
-def cost_of(model, tokens_in, tokens_out):
+def cost_of(model, tokens_in, tokens_out, read=0, write=0):
+    """What one answer cost. tokens_in is everything Claude was sent; read and write are the parts it had
+    remembered and newly remembered."""
     price = PRICES.get(model)
+    limit, more = LONG_PRICES.get(model, (None, None))
+    if limit and tokens_in > limit:
+        price = more
     if not price:
         return None
-    return (tokens_in * price[0] + tokens_out * price[1]) / 1_000_000
+    return ((tokens_in - read - write) * price[0] + tokens_out * price[1] + read * price[2] + write * price[3]) / 1_000_000
 
 
 class Activity:
@@ -1250,12 +1583,10 @@ class Activity:
     def get(self, task_id):
         with self.lock:
             job = self.jobs.setdefault(task_id, {"after": 0, "lines": [], "in": 0, "out": 0,
-                                                 "cost": 0.0, "priced": True})
+                                                 "cost": 0.0, "full": 0.0, "priced": True})
             if queue.find(task_id):
                 return self.view(job)
-            events = noca_json("task", "events", sandbox(), "--task-id", task_id,
-                               "--after", str(job["after"])).get("events") or []
-            for event in events:
+            for event in raw_events(task_id, job["after"]):
                 self.add(job, event)
             job["lines"] = job["lines"][-400:]
             return self.view(job)
@@ -1267,13 +1598,16 @@ class Activity:
         if event.get("kind") == "audit" and data.get("event") == "model_response":
             usage = data.get("usage") or {}
             tokens_in, tokens_out = int(usage.get("input_tokens") or 0), int(usage.get("output_tokens") or 0)
-            cost = cost_of((data.get("response") or {}).get("model_name"), tokens_in, tokens_out)
+            answer = data.get("response") or {}
+            model, used = answer.get("model_name"), saving.saver.tokens(answer.get("provider_response_id")) or {}
+            cost = cost_of(model, tokens_in, tokens_out, used.get("read", 0), used.get("write", 0))
             job["in"] += tokens_in
             job["out"] += tokens_out
             if cost is None:
                 job["priced"] = False
             else:
                 job["cost"] += cost
+                job["full"] += cost_of(model, tokens_in, tokens_out)
         line = describe_event(event)
         if line:
             job["lines"].append({"at": data.get("timestamp"), "text": line})
@@ -1282,6 +1616,7 @@ class Activity:
     def view(job):
         return {"lines": job["lines"], "tokens_in": job["in"], "tokens_out": job["out"],
                 "cost": round(job["cost"], 4) if job["priced"] and job["in"] else None,
+                "saved": round(max(0.0, job["full"] - job["cost"]), 4) if job["priced"] else 0,
                 "prices": PRICES_DATE}
 
 
@@ -1289,14 +1624,22 @@ activity = Activity()
 
 
 def screenshots(task_id):
+    quick = quick_read("pictures", id=task_id)
+    if quick is not None:
+        return [n for n in quick["names"] if SHOT.fullmatch(n)]
     done = in_container("sh", "-c", 'cd "/app/.noca_runs/workspace/$1/artifacts" 2>/dev/null && ls -tr -- *.png',
                         "sh", task_id)
     return [n for n in done.stdout.decode("utf-8", "replace").split("\n") if SHOT.fullmatch(n)]
 
 
 def screenshot(task_id, name):
-    done = in_container("cat", f"/app/.noca_runs/workspace/{task_id}/artifacts/{name}")
-    return done.stdout if done.returncode == 0 and done.stdout.startswith(b"\x89PNG") else None
+    quick = quick_read("picture", id=task_id, name=name)
+    if quick is not None:
+        image = base64.b64decode(quick["image"])
+    else:
+        done = in_container("cat", f"/app/.noca_runs/workspace/{task_id}/artifacts/{name}")
+        image = done.stdout if done.returncode == 0 else b""
+    return image if image.startswith(b"\x89PNG") else None
 
 
 # ------------------------------------------------------------ Requests from the page
@@ -1332,6 +1675,11 @@ def post_key(body):
         key_store.save(key_store.current)
     else:
         raise AppError("Paste your key in the box, then press Start or Replace key. It will be saved then.")
+    return health()
+
+
+def post_auto_start(body):
+    auto_start.set(body.get("on") is not False)
     return health()
 
 
@@ -1491,8 +1839,16 @@ def shut_down():
         work.start()
     for work in works:
         work.join()
-    offline.stop()
+    close_up()
     return left
+
+
+def close_up():
+    """Before the app ends: put NOCA's routes back and end the helpers."""
+    hands.close()
+    reader.stop()
+    offline.stop()
+    saving.close()
 
 
 class Session:
@@ -1607,7 +1963,7 @@ def post_delete(body):
     return {"deleted": count}
 
 
-POSTS = {"/api/model": post_model, "/api/key": post_key, "/api/leave": post_leave, "/api/delete": post_delete, "/api/start": post_start, "/api/stop-router": post_stop_router, "/api/run": post_run,
+POSTS = {"/api/model": post_model, "/api/key": post_key, "/api/leave": post_leave, "/api/delete": post_delete, "/api/start": post_start, "/api/stop-router": post_stop_router, "/api/auto-start": post_auto_start, "/api/run": post_run,
          "/api/answer": post_answer, "/api/control": post_control,
          "/api/desk": post_desk, "/api/models": post_models, "/api/offline": post_offline, "/api/shutdown": post_shutdown}
 GETS = {"/api/health": health, "/api/progress": progress.view, "/api/tasks": task_list}
@@ -1689,6 +2045,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(403, {"error": "Not allowed."})
         if path == "/":
             return self.page()
+        if path.startswith("/api/changes/") and path[13:].isdigit():
+            return self.guarded(lambda: changes.wait(int(path[13:])))
         if path.startswith("/api/alive/") and TASK_ID.fullmatch(path[11:]):
             return self.stay(path[11:])
         if path in GETS:
@@ -1772,20 +2130,26 @@ def main():
         if show:
             open_page()
         return
+    # The app closes itself with SIGINT, which a program started in the background is told to ignore. The other two
+    # come when the window it runs in is closed.
+    for name in ("SIGINT", "SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), signal.default_int_handler)
+    if show:
+        threading.Thread(target=open_page, daemon=True).start()
+    threading.Thread(target=lambda: quiet(health), daemon=True).start()  # so the page finds the answer ready
     session.begin()
-    threading.Thread(target=queue.run, daemon=True).start()
-    threading.Thread(target=watch.run, daemon=True).start()
-    if offline.on:
-        threading.Thread(target=reconnect, daemon=True).start()
+    for work in (queue.run, watch.run, get_ready):
+        threading.Thread(target=work, daemon=True).start()
     print(f"Space Ocean Control Panel for NOCA is running at http://localhost:{PORT}/\n"
           "This window closes by itself after you close the page. To stop NOCA as well, press Shut down on the page.", flush=True)
-    if show:
-        threading.Timer(0.5, open_page).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        hands.close()
-        offline.stop()
+        for name in ("SIGINT", "SIGTERM", "SIGHUP"):  # nothing may cut the tidying up short
+            if hasattr(signal, name):
+                signal.signal(getattr(signal, name), signal.SIG_IGN)
+        close_up()
 
 
 if __name__ == "__main__":
