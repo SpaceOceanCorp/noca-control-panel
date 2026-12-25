@@ -35,6 +35,14 @@ async def answer(client, ask):
         await client.request("terminal", "POST", "/command/execute", mutating=True, data={"command": FILL, "timeout": 10})
         return {"ok": True}
 
+    if ask["do"] == "shell":
+        # Used only by the panel's own self-test to set up and read its throwaway scaffolding on the
+        # target. Not reachable from the web API (post_desk never sends "shell").
+        res = await client.request("terminal", "POST", "/command/execute", mutating=True,
+                                   data={"command": ask["cmd"], "timeout": min(int(ask.get("timeout", 20)), 40)})
+        data = res.get("data", res)
+        return {"out": (data.get("output") or "") + (data.get("error") or ""), "rc": data.get("return_code")}
+
     async def shot(**where):
         got = await client.request("computer", "GET", "/screenshot/", params={"media_type": "image/jpeg", **where})
         return got["data"]["state"]

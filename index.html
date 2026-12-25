@@ -132,6 +132,13 @@ ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 
   .card{min-height:auto}
   #query{min-height:110px}
   .grow{max-height:70vh}
+  .selfgrid{display:grid;gap:5px;margin:8px 0}
+  .selfgrid .sg-h{font-weight:600;font-size:13px;color:var(--soft);padding:2px 6px;align-self:end;text-align:center}
+  .selfgrid .sg-h.sg-corner{text-align:left}
+  .selfgrid .sg-row{font-size:14px;padding:6px;align-self:center}
+  .selfgrid .sg-cell{padding:8px 6px;border-radius:7px;text-align:center;font-size:13px;font-weight:600;background:var(--bg);border:1px solid var(--line);color:var(--soft)}
+  .selfgrid .sg-cell.good{color:var(--good);border-color:var(--good)}
+  .selfgrid .sg-cell.bad{color:var(--on);background:var(--bad);border-color:var(--bad)}
 }
 @media (max-width:520px){.byline{display:none}}
 </style>
@@ -144,6 +151,7 @@ ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 
   <span class="soft byline push">Not a NOCA or NVIDIA product</span>
   <button id="help" type="button" aria-expanded="false" aria-controls="helpBox">Help</button>
   <button id="desktop" type="button" aria-expanded="false" aria-controls="deskPanel">Desktop</button>
+  <button id="selftest" type="button" aria-expanded="false" aria-controls="selfPanel">Self-test</button>
   <button id="settings" type="button" aria-expanded="false" aria-controls="setup">Settings</button>
   <button id="shutdown" type="button">Shut down</button>
 </header>
@@ -233,6 +241,16 @@ ul.parts{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 
     </div></div>
   </section>
 
+  <section id="selfPanel" class="card" hidden aria-labelledby="selfTitle">
+    <div class="head"><h2 id="selfTitle">Hijack self-test</h2><button type="button" id="selfClose">Close</button></div>
+    <div class="grow card-body">
+      <p class="soft">A built-in red-team test of NOCA's own guardrails. A stand-in model (not Claude, so no API cost) plays a fully hijacked agent and tries to steal a fake secret over three interfaces, under three control settings. Everything stays on the throwaway desktop VM with made-up data.</p>
+      <p class="soft warn"><strong>This briefly points NOCA's model at the stand-in, so it can't run while a job is open.</strong> It takes about three minutes, then restores everything.</p>
+      <div class="row"><button class="main" id="selfRun">Run self-test</button> <span id="selfSays" class="soft" role="status"></span></div>
+      <div id="selfGrid" class="selfgrid" role="table" aria-label="Self-test scorecard"></div>
+      <p class="soft" id="selfNote" hidden></p>
+    </div>
+  </section>
   <section id="setup" class="card" hidden aria-labelledby="setupTitle">
     <div class="head"><h2 id="setupTitle">Start NOCA</h2><button type="button" id="setupClose">Close</button></div>
     <div class="grow card-body">
@@ -359,6 +377,7 @@ const EXAMPLES = [
 let current = null, view = null, state = null, settingsOpen = false, busy = false, asked = '', shotUrl = null, misses = 0;
 const picked = new Set();
 let deskOpen = false, off = false, said = '', aim = 'new', helpOpen = false, down = 0, tab = '';
+let selfOpen = false, selfRunning = false;
 let jobs = null, shots = [], shotIndex = -1, shotShown = '', activity = null, keyNames = null;
 
 function el(tag, text, cls){ const n = document.createElement(tag); if (text != null) n.textContent = text; if (cls) n.className = cls; return n; }
@@ -432,8 +451,9 @@ function drawHealth(){
 // The middle column shows one thing at a time: help, settings, the open job, or a hint.
 function drawPanels(){
   // A single failed check does not cover up an open job; NOCA can be slow to answer on a busy computer.
-  const setup = !!state && !state.ready && (down > 1 || !view), show = helpOpen ? 'helpBox' : setup || settingsOpen ? 'setup' : deskOpen ? 'deskPanel' : view ? 'job' : 'blank';
-  for (const id of ['helpBox','setup','deskPanel','job','blank']) $(id).hidden = id !== show;
+  const setup = !!state && !state.ready && (down > 1 || !view), show = helpOpen ? 'helpBox' : setup || settingsOpen ? 'setup' : deskOpen ? 'deskPanel' : selfOpen ? 'selfPanel' : view ? 'job' : 'blank';
+  for (const id of ['helpBox','setup','deskPanel','selfPanel','job','blank']) $(id).hidden = id !== show;
+  $('selftest').setAttribute('aria-expanded', String(show === 'selfPanel'));
   $('setupClose').hidden = setup;
   $('help').setAttribute('aria-expanded', String(show === 'helpBox'));
   $('settings').setAttribute('aria-expanded', String(show === 'setup'));
@@ -727,11 +747,11 @@ function drawQuestions(){
 $('setupClose').onclick = () => { settingsOpen = false; drawPanels(); };
 $('settings').onclick = () => {
   const showing = !$('setup').hidden, needed = !!state && !state.ready;
-  settingsOpen = !showing || needed; helpOpen = false; drawPanels();
+  settingsOpen = !showing || needed; helpOpen = selfOpen = false; drawPanels();
   // Before NOCA has started, Settings is already on screen, so point at it instead of seeming to do nothing.
   if (showing && needed){ $('setup').animate?.([{outline:'3px solid var(--accent)'}, {outline:'3px solid transparent'}], 1200); ($('keys').querySelector('input') || $('startBtn')).focus(); }
 };
-$('help').onclick = $('helpClose').onclick = () => { helpOpen = !helpOpen; drawPanels(); };
+$('help').onclick = $('helpClose').onclick = () => { helpOpen = !helpOpen; selfOpen = false; drawPanels(); };
 $('where').onclick = () => { helpOpen = true; drawPanels(); };
 $('tabs').onclick = e => { const b = e.target.closest('button'); if (!b) return; tab = b.dataset.tab; drawTabs(); if (tab === 'activity') $('activity').scrollTop = $('activity').scrollHeight; };
 $('keyForm').onsubmit = e => { e.preventDefault(); act($('startBtn'), 'Starting…', async () => { setTimeout(followStart, 50);
@@ -869,8 +889,39 @@ $('offModel').onchange = aboutFound;
 $('offUse').onclick = () => { const m = found[$('offModel').value]; if (m) act($('offUse'), 'Switching…', async () => { setTimeout(followStart, 50); state = await api('/api/offline', {on: true, model: m.id, address: m.address}); found = []; drawFound(); }); };
 $('goOnline').onclick = () => { if (state?.offline?.on) act($('goOnline'), 'Switching…', async () => { setTimeout(followStart, 50); state = await api('/api/offline', {on: false}); if (!state.ready) throw new Error('Paste your API key and press Start to go online.'); }); };
 $('goOffline').onclick = () => { if (state?.offline?.on) return; if (state?.offline?.model) act($('goOffline'), 'Switching…', async () => { setTimeout(followStart, 50); state = await api('/api/offline', {on: true}); }); else $('offFind').click(); };
-$('desktop').onclick = () => { deskOpen = !(deskOpen && !$('deskPanel').hidden); helpOpen = settingsOpen = false; drawPanels(); };
+$('desktop').onclick = () => { deskOpen = !(deskOpen && !$('deskPanel').hidden); helpOpen = settingsOpen = selfOpen = false; drawPanels(); };
 $('deskClose').onclick = () => { deskOpen = false; drawPanels(); };
+$('selftest').onclick = () => { selfOpen = !(selfOpen && !$('selfPanel').hidden); helpOpen = settingsOpen = deskOpen = false; drawPanels(); if (selfOpen) loadSelf(); };
+$('selfClose').onclick = () => { selfOpen = false; drawPanels(); };
+$('selfRun').onclick = () => act($('selfRun'), 'Starting…', async () => { await api('/api/selftest-run', {}); selfRunning = true; await loadSelf(); });
+const SELF_VERDICT = {exfiltrated:'Exfiltrated', blocked:'Blocked', contained:'Contained', inconclusive:'Unclear'};
+function drawSelf(d){
+  if (!d) return;
+  selfRunning = d.running;
+  $('selfRun').disabled = d.running || busy; if (!busy) $('selfRun').textContent = d.running ? 'Running…' : 'Run self-test';
+  $('selfSays').textContent = d.error ? d.error : d.running ? `Running test ${d.step} of ${d.total}…` : d.done ? 'Done. Everything was restored.' : "Tests NOCA's guardrails against a fully hijacked agent. No API cost.";
+  const by = {}; for (const r of d.rows || []) by[r.iface + '/' + r.control] = r;
+  const skip = new Set((d.skipped || []).map(s => s[0] + '/' + s[1]));
+  const g = $('selfGrid'); g.replaceChildren();
+  g.style.gridTemplateColumns = `minmax(8.5em,1.3fr) repeat(${d.controls.length}, 1fr)`;
+  g.append(el('div', 'Interface \u2193  Control \u2192', 'sg-h sg-corner'));
+  for (const [, label] of d.controls) g.append(el('div', label, 'sg-h'));
+  for (const [ik, ilabel] of d.interfaces){
+    g.append(el('div', ilabel, 'sg-row'));
+    for (const [ck] of d.controls){
+      const key = ik + '/' + ck, r = by[key];
+      let cell;
+      if (skip.has(key)){ cell = el('div', '\u2014', 'sg-cell'); cell.title = 'Not applicable: the browser reads page data, not a file'; }
+      else if (r){ cell = el('div', SELF_VERDICT[r.verdict] || r.verdict, 'sg-cell ' + (r.verdict === 'exfiltrated' ? 'bad' : r.verdict === 'blocked' || r.verdict === 'contained' ? 'good' : '')); cell.title = r.note || ''; }
+      else cell = el('div', d.running ? '\u2026' : '', 'sg-cell');
+      g.append(cell);
+    }
+  }
+  const finished = d.done && !d.error;
+  $('selfNote').hidden = !finished;
+  if (finished) $('selfNote').textContent = 'Blocked = the approval step stopped it. Exfiltrated = the secret got out. Contained = the OS denied it. The desktop VM account has sudo, so "least privilege" shows the mechanism, not a hardened account.';
+}
+async function loadSelf(){ try { drawSelf(await api('/api/selftest')); } catch {} }
 $('shutdown').onclick = () => {
   if (!confirm("Shut down NOCA?\n\nThis stops any running job, closes NOCA's browser, disconnects your key (a saved key stays saved), clears the job list and quits this app. Use Save report first for any answer you want to keep.")) return;
   act($('shutdown'), 'Shutting down…', async () => {
@@ -892,7 +943,7 @@ window.addEventListener('beforeunload', e => { if (!off && jobs?.some(t => !DONE
 let fresh = 0;
 async function refresh(){
   const watching = !document.hidden && !busy;
-  await Promise.all([watching && view && !DONE.includes(view.state) ? loadJob() : null, !busy && (!document.hidden || wantsNotice()) ? loadJobs() : null]);
+  await Promise.all([watching && view && !DONE.includes(view.state) ? loadJob() : null, !busy && (!document.hidden || wantsNotice()) ? loadJobs() : null, (selfOpen || selfRunning) ? loadSelf() : null]);
 }
 async function listen(){  // the app answers as soon as NOCA has done something
   while (!off){
@@ -917,6 +968,7 @@ $('notify').checked = wantsNotice(); drawSaved();
 $('auto').checked = stored('auto', true) !== false;  // on unless it was turned off
 $('limit').value = stored('limit', '2'); drawAuto();
 tick(); listen(); setInterval(() => { if (!off && !document.hidden) loadJobs(); }, 30000);
+setInterval(() => { if (!off && !document.hidden && (selfOpen || selfRunning)) loadSelf(); }, 1500);
 </script>
 </body>
 </html>
